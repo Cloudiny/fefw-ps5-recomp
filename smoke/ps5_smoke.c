@@ -27,6 +27,95 @@
 
 #include "port_plat_ps5.h"
 #include "port_radv_fixes.h"
+#include "fefw_ps5_va.h"
+
+static void __attribute__((format(printf, 1, 2))) klog_printf(const char *fmt, ...);
+
+/*
+ * Golden Rule §17.1 + §19.4:
+ * Verify 39-bit W3 guest VA reservations (each <= 16 GiB) and Dual-VA Alias
+ * Coherence over CPU-cached Onion DMEM (PS5_KERNEL_DIRECT_TYPE_CPU = 12).
+ */
+static bool probe_w3_va_and_dual_alias(uint64_t dmem_total_bytes) {
+    struct { const char *name; uint64_t base; uint64_t size; } regions[] = {
+        { "alias",  UINT64_C(0x6000000000), UINT64_C(0x200000000) }, /* 8 GiB */
+        { "main",   UINT64_C(0x7100000000), UINT64_C(0x100000000) }, /* 4 GiB */
+        { "remote", UINT64_C(0x7200000000), UINT64_C(0x100000000) }, /* 4 GiB */
+        { "sdk",    UINT64_C(0x7500000000), UINT64_C(0x300000000) }, /* 12 GiB (sdk..rtld) */
+        { "heap",   UINT64_C(0x7800000000), UINT64_C(0x300000000) }, /* 12 GiB */
+        { "stack",  UINT64_C(0x7C00000000), UINT64_C(0x100000000) }, /* 4 GiB */
+        { "kernel", UINT64_C(0x7E00000000), UINT64_C(0x100000000) }, /* 4 GiB */
+    };
+    void *reserved[7] = { NULL };
+    bool all_va_ok = true;
+    for (size_t i = 0; i < 7; ++i) {
+        void *addr = (void *)(uintptr_t)regions[i].base;
+        int rc = sceKernelReserveVirtualRange(&addr, regions[i].size, 0, 0x10000);
+        if (rc == 0 && (uintptr_t)addr == regions[i].base) {
+            reserved[i] = addr;
+            klog_printf("[" PORT_DATA_SLUG "] NXRT VA %-6s 0x%010llx (%5llu MiB): OK\n",
+                        regions[i].name,
+                        (unsigned long long)regions[i].base,
+                        (unsigned long long)(regions[i].size >> 20));
+        } else {
+            klog_printf("[" PORT_DATA_SLUG "] NXRT VA %-6s 0x%010llx (%5llu MiB): FAIL rc=0x%x got=0x%llx\n",
+                        regions[i].name,
+                        (unsigned long long)regions[i].base,
+                        (unsigned long long)(regions[i].size >> 20),
+                        (unsigned)rc, (unsigned long long)(uintptr_t)addr);
+            all_va_ok = false;
+        }
+    }
+
+    bool alias_ok = false;
+    if (reserved[4] && reserved[0]) {
+        int64_t phys = 0;
+        int64_t search_end = (dmem_total_bytes > 0) ? (int64_t)dmem_total_bytes : sceKernelGetDirectMemorySize();
+        int arc = sceKernelAllocateDirectMemory(0, search_end, FEFW_PS5_COMMIT_UNIT,
+                                                FEFW_PS5_COMMIT_UNIT, FEFW_PS5_DMEM_CPU_TYPE, &phys);
+        if (arc == 0) {
+            void *va1 = (void *)(uintptr_t)UINT64_C(0x7800000000);
+            void *va2 = (void *)(uintptr_t)UINT64_C(0x6000000000);
+            int m1 = sceKernelMapDirectMemory(&va1, FEFW_PS5_COMMIT_UNIT,
+                                              PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE,
+                                              PS5_KERNEL_MAP_FIXED, phys, FEFW_PS5_COMMIT_UNIT);
+            int m2 = sceKernelMapDirectMemory(&va2, FEFW_PS5_COMMIT_UNIT,
+                                              PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE,
+                                              PS5_KERNEL_MAP_FIXED, phys, FEFW_PS5_COMMIT_UNIT);
+            if (m1 == 0 && m2 == 0) {
+                volatile uint64_t *p1 = (volatile uint64_t *)va1;
+                volatile uint64_t *p2 = (volatile uint64_t *)va2;
+                p1[0] = UINT64_C(0xFE04007EF01F8AE0);
+                p1[1] = UINT64_C(0x1359DEADBEEFCAFE);
+                uint64_t r0 = p2[0];
+                uint64_t r1 = p2[1];
+                p2[2] = UINT64_C(0x5A5A5A5A12345678);
+                uint64_t r2 = p1[2];
+                alias_ok = (r0 == UINT64_C(0xFE04007EF01F8AE0) &&
+                            r1 == UINT64_C(0x1359DEADBEEFCAFE) &&
+                            r2 == UINT64_C(0x5A5A5A5A12345678));
+                klog_printf("[" PORT_DATA_SLUG "] DUAL_VA_ALIAS_DMEM_CPU12: %s (r0=0x%llx r2=0x%llx)\n",
+                            alias_ok ? "OK" : "MISMATCH",
+                            (unsigned long long)r0, (unsigned long long)r2);
+            } else {
+                klog_printf("[" PORT_DATA_SLUG "] DUAL_VA_ALIAS_DMEM_CPU12: MAP_FAIL m1=0x%x m2=0x%x\n",
+                            (unsigned)m1, (unsigned)m2);
+            }
+            sceKernelMunmap(va1, FEFW_PS5_COMMIT_UNIT);
+            sceKernelMunmap(va2, FEFW_PS5_COMMIT_UNIT);
+            sceKernelReleaseDirectMemory(phys, FEFW_PS5_COMMIT_UNIT);
+        } else {
+            klog_printf("[" PORT_DATA_SLUG "] DUAL_VA_ALIAS_DMEM_CPU12: ALLOC_FAIL rc=0x%x\n", (unsigned)arc);
+        }
+    }
+
+    for (size_t i = 0; i < 7; ++i) {
+        if (reserved[i]) {
+            sceKernelMunmap(reserved[i], regions[i].size);
+        }
+    }
+    return all_va_ok && alias_ok;
+}
 
 extern int32_t sceSystemServiceHideSplashScreen(void);
 extern int32_t sceKernelUsleep(uint32_t microseconds);
@@ -268,7 +357,10 @@ static bool probe_external_memory_host_dmem(
 int main(void) {
     (void)ps5_klog_capture_stderr("[" PORT_DATA_SLUG "] ");
     (void)sceSystemServiceHideSplashScreen();
-    g_log_fp = fopen(PORT_PS5_LOG_PATH, "w");
+    g_log_fp = fopen("/mnt/ext1/" PORT_DATA_SLUG "/logs/" PORT_SLUG ".log", "w");
+    if (!g_log_fp) {
+        g_log_fp = fopen(PORT_PS5_LOG_PATH, "w");
+    }
 
     klog_printf("[" PORT_DATA_SLUG "] ==========================================================\n");
     klog_printf("[" PORT_DATA_SLUG "] ps5-switch-recomp-template Phase 0 Hardware & RADV Smoke (%s)\n", PORT_TITLE_ID);
@@ -511,6 +603,9 @@ int main(void) {
             );
         } else {
             klog_printf("[" PORT_DATA_SLUG "] ext_mem_host probe: FALLBACK_SHADOW_ON (extension absent)\n");
+        }
+        if (!probe_w3_va_and_dual_alias(arena.dmem_total_bytes)) {
+            ++missing_required;
         }
     } else {
         missing_required = 99;

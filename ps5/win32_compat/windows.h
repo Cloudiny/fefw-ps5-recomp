@@ -3,21 +3,25 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Keeps third_party/upstream/runtime/ 100% unmodified (Golden Rule §1.1 & §19.1) by
- * providing the core Win32 primitives (SRWLOCK, CONDITION_VARIABLE, CRITICAL_SECTION,
- * QueryPerformanceCounter via sceKernelReadTsc, Sleep/SwitchToThread, Interlocked*)
- * on x86_64-sie-ps5 (FreeBSD/Prospero), while true OS-boundary TUs (memory, write_watch,
- * audio_xaudio2, movie_mf, platform, eh) are replaced by native ps5/ TUs.
+ * providing Win32 primitives on x86_64-sie-ps5 (FreeBSD/Prospero), while true
+ * OS-boundary TUs (memory, write_watch, audio_xaudio2, movie_mf, platform, eh) are
+ * replaced by native ps5/ TUs.
  */
 #ifndef FEFW_PS5_WIN32_COMPAT_WINDOWS_H
 #define FEFW_PS5_WIN32_COMPAT_WINDOWS_H
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -38,26 +42,61 @@ extern "C" {
 
 typedef int BOOL;
 typedef uint8_t BYTE;
+typedef uint8_t UCHAR;
+typedef char CHAR;
 typedef uint16_t WORD;
+typedef uint16_t USHORT;
+typedef int16_t SHORT;
 typedef uint32_t DWORD;
 typedef uint32_t UINT;
+typedef uint32_t UINT32;
+typedef int32_t INT;
+typedef int32_t INT32;
 typedef int32_t LONG;
 typedef uint32_t ULONG;
 typedef int64_t LONGLONG;
 typedef uint64_t ULONGLONG;
+typedef uint64_t DWORD64;
+typedef uint64_t ULONG64;
+typedef uint64_t UINT64;
+typedef int64_t INT64;
 typedef uintptr_t ULONG_PTR;
+typedef uintptr_t DWORD_PTR;
+typedef uintptr_t UINT_PTR;
 typedef intptr_t LONG_PTR;
+typedef intptr_t INT_PTR;
 typedef size_t SIZE_T;
 typedef void *HANDLE;
+typedef void *PVOID;
 typedef void *LPVOID;
 typedef const void *LPCVOID;
+typedef void *HMODULE;
+typedef void *HINSTANCE;
+typedef void *HWND;
+typedef void *HDC;
+typedef void *HICON;
+typedef void *HKEY;
+typedef LONG LSTATUS;
+typedef LONG NTSTATUS;
+typedef WORD LANGID;
 typedef char *LPSTR;
+typedef char *LPCH;
 typedef const char *LPCSTR;
-typedef uint16_t WCHAR;
+typedef wchar_t WCHAR;
 typedef WCHAR *LPWSTR;
 typedef const WCHAR *LPCWSTR;
 typedef int32_t HRESULT;
+typedef uint64_t KAFFINITY;
 
+#ifndef WINAPI
+#define WINAPI
+#endif
+#ifndef CALLBACK
+#define CALLBACK
+#endif
+#ifndef APIENTRY
+#define APIENTRY
+#endif
 #ifndef TRUE
 #define TRUE 1
 #endif
@@ -70,13 +109,133 @@ typedef int32_t HRESULT;
 #ifndef INVALID_HANDLE_VALUE
 #define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
 #endif
+#ifndef INVALID_FILE_ATTRIBUTES
+#define INVALID_FILE_ATTRIBUTES 0xFFFFFFFFu
+#endif
 #ifndef MAX_PATH
 #define MAX_PATH 260
 #endif
 
-#define WAIT_OBJECT_0 0x00000000u
-#define WAIT_TIMEOUT  0x00000102u
-#define WAIT_FAILED   0xFFFFFFFFu
+#define WAIT_OBJECT_0  0x00000000u
+#define WAIT_ABANDONED 0x00000080u
+#define WAIT_TIMEOUT   0x00000102u
+#define WAIT_FAILED    0xFFFFFFFFu
+
+#define ERROR_SUCCESS           0u
+#define ERROR_FILE_NOT_FOUND    2u
+#define ERROR_PATH_NOT_FOUND    3u
+#define ERROR_ACCESS_DENIED     5u
+#define ERROR_INVALID_HANDLE    6u
+#define ERROR_NOT_ENOUGH_MEMORY 8u
+#define ERROR_NO_MORE_FILES     18u
+#define ERROR_SHARING_VIOLATION 32u
+#define ERROR_HANDLE_EOF        38u
+#define ERROR_FILE_EXISTS       80u
+#define ERROR_INVALID_PARAMETER 87u
+#define ERROR_INSUFFICIENT_BUFFER 122u
+#define ERROR_ALREADY_EXISTS    183u
+#define ERROR_COMMITMENT_MINIMUM 1454u
+#define ERROR_COMMITMENT_LIMIT  1455u
+#define ERROR_TIMEOUT           1460u
+#define CREATE_SUSPENDED        0x00000004u
+
+#define CP_UTF8 65001u
+#define CP_ACP  0u
+#define WC_ERR_INVALID_CHARS 0x00000080u
+#define MB_ERR_INVALID_CHARS 0x00000008u
+
+#define PRIMARYLANGID(lgid) ((WORD)((lgid) & 0x3FFu))
+#define SUBLANGID(lgid)     ((WORD)((lgid) >> 10))
+#define HIGH_PRIORITY_CLASS 0x00000080u
+#define ABOVE_NORMAL_PRIORITY_CLASS 0x00008000u
+#define NORMAL_PRIORITY_CLASS 0x00000020u
+
+#define GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS        0x00000004u
+#define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT  0x00000002u
+#define DUPLICATE_SAME_ACCESS                         0x00000002u
+
+#define HKEY_LOCAL_MACHINE ((HKEY)(uintptr_t)0x80000002u)
+#define HKEY_CURRENT_USER  ((HKEY)(uintptr_t)0x80000001u)
+#define KEY_READ           0x20019u
+#define RRF_RT_REG_SZ      0x00000002u
+#define RRF_RT_REG_DWORD   0x00000010u
+
+/* Memory constants */
+#define MEM_COMMIT      0x00001000u
+#define MEM_RESERVE     0x00002000u
+#define MEM_DECOMMIT    0x00004000u
+#define MEM_RELEASE     0x00008000u
+#define MEM_FREE        0x00010000u
+#define MEM_PRIVATE     0x00020000u
+#define MEM_MAPPED      0x00040000u
+#define MEM_IMAGE       0x01000000u
+#define MEM_TOP_DOWN    0x00100000u
+#define MEM_WRITE_WATCH 0x00200000u
+
+#define PAGE_NOACCESS          0x01u
+#define PAGE_READONLY          0x02u
+#define PAGE_READWRITE         0x04u
+#define PAGE_WRITECOPY         0x08u
+#define PAGE_EXECUTE           0x10u
+#define PAGE_EXECUTE_READ      0x20u
+#define PAGE_EXECUTE_READWRITE 0x40u
+#define PAGE_EXECUTE_WRITECOPY 0x80u
+#define PAGE_GUARD             0x100u
+
+#define SEC_RESERVE 0x04000000u
+#define SEC_COMMIT  0x08000000u
+
+/* Exception / signal constants */
+#define EXCEPTION_NONCONTINUABLE      0x1u
+#define EXCEPTION_ACCESS_VIOLATION    0xC0000005u
+#define EXCEPTION_ILLEGAL_INSTRUCTION 0xC000001Du
+#define EXCEPTION_INT_DIVIDE_BY_ZERO  0xC0000094u
+#define EXCEPTION_STACK_OVERFLOW      0xC00000FDu
+#define EXCEPTION_CONTINUE_EXECUTION  (-1)
+#define EXCEPTION_CONTINUE_SEARCH     0
+#define EXCEPTION_EXECUTE_HANDLER     1
+
+/* Thread priorities */
+#define THREAD_PRIORITY_IDLE          (-15)
+#define THREAD_PRIORITY_LOWEST        (-2)
+#define THREAD_PRIORITY_BELOW_NORMAL  (-1)
+#define THREAD_PRIORITY_NORMAL        0
+#define THREAD_PRIORITY_ABOVE_NORMAL  1
+#define THREAD_PRIORITY_HIGHEST       2
+#define THREAD_PRIORITY_TIME_CRITICAL 15
+
+#define PROCESS_QUERY_INFORMATION         0x0400u
+#define PROCESS_QUERY_LIMITED_INFORMATION 0x1000u
+#define THREAD_ALL_ACCESS                 0x001FFFFFu
+#define THREAD_SUSPEND_RESUME             0x0002u
+#define THREAD_GET_CONTEXT                0x0008u
+#define THREAD_QUERY_INFORMATION          0x0040u
+#define CONTEXT_CONTROL                   0x00100001u
+#define CONTEXT_INTEGER                   0x00100002u
+#define CONTEXT_FULL                      0x0010000Bu
+
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002u
+#define TIMER_ALL_ACCESS                      0x001F0003u
+#define CONDITION_VARIABLE_LOCKMODE_SHARED    0x1u
+
+/* File flags */
+#define GENERIC_READ          0x80000000u
+#define GENERIC_WRITE         0x40000000u
+#define FILE_SHARE_READ       0x00000001u
+#define FILE_SHARE_WRITE      0x00000002u
+#define FILE_SHARE_DELETE     0x00000004u
+#define CREATE_NEW            1u
+#define CREATE_ALWAYS         2u
+#define OPEN_EXISTING         3u
+#define OPEN_ALWAYS           4u
+#define TRUNCATE_EXISTING     5u
+#define FILE_ATTRIBUTE_DIRECTORY 0x00000010u
+#define FILE_ATTRIBUTE_NORMAL    0x00000080u
+#define FILE_FLAG_OVERLAPPED     0x40000000u
+#define FILE_BEGIN            0u
+#define FILE_CURRENT          1u
+#define FILE_END              2u
+#define MOVEFILE_REPLACE_EXISTING 0x1u
 
 typedef union _LARGE_INTEGER {
     struct {
@@ -85,6 +244,14 @@ typedef union _LARGE_INTEGER {
     };
     LONGLONG QuadPart;
 } LARGE_INTEGER;
+
+typedef union _ULARGE_INTEGER {
+    struct {
+        DWORD LowPart;
+        DWORD HighPart;
+    };
+    ULONGLONG QuadPart;
+} ULARGE_INTEGER;
 
 typedef struct _FILETIME {
     DWORD dwLowDateTime;
@@ -101,6 +268,147 @@ typedef struct _SYSTEMTIME {
     WORD wSecond;
     WORD wMilliseconds;
 } SYSTEMTIME;
+
+typedef struct _MEMORY_BASIC_INFORMATION {
+    PVOID BaseAddress;
+    PVOID AllocationBase;
+    DWORD AllocationProtect;
+    WORD PartitionId;
+    SIZE_T RegionSize;
+    DWORD State;
+    DWORD Protect;
+    DWORD Type;
+} MEMORY_BASIC_INFORMATION, *PMEMORY_BASIC_INFORMATION;
+
+typedef struct _SYSTEM_INFO {
+    DWORD dwOemId;
+    DWORD dwPageSize;
+    LPVOID lpMinimumApplicationAddress;
+    LPVOID lpMaximumApplicationAddress;
+    DWORD_PTR dwActiveProcessorMask;
+    DWORD dwNumberOfProcessors;
+    DWORD dwProcessorType;
+    DWORD dwAllocationGranularity;
+    WORD wProcessorLevel;
+    WORD wProcessorRevision;
+} SYSTEM_INFO, *LPSYSTEM_INFO;
+
+typedef struct _MEMORYSTATUSEX {
+    DWORD dwLength;
+    DWORD dwMemoryLoad;
+    DWORD64 ullTotalPhys;
+    DWORD64 ullAvailPhys;
+    DWORD64 ullTotalPageFile;
+    DWORD64 ullAvailPageFile;
+    DWORD64 ullTotalVirtual;
+    DWORD64 ullAvailVirtual;
+    DWORD64 ullAvailExtendedVirtual;
+} MEMORYSTATUSEX, *LPMEMORYSTATUSEX;
+
+typedef enum _LOGICAL_PROCESSOR_RELATIONSHIP {
+    RelationProcessorCore = 0,
+    RelationNumaNode = 1,
+    RelationCache = 2,
+    RelationProcessorPackage = 3,
+    RelationGroup = 4,
+    RelationAll = 0xffff
+} LOGICAL_PROCESSOR_RELATIONSHIP;
+
+typedef struct _GROUP_AFFINITY {
+    KAFFINITY Mask;
+    WORD Group;
+    WORD Reserved[3];
+} GROUP_AFFINITY;
+
+typedef struct _PROCESSOR_RELATIONSHIP {
+    BYTE Flags;
+    BYTE EfficiencyClass;
+    BYTE Reserved[20];
+    WORD GroupCount;
+    GROUP_AFFINITY GroupMask[1];
+} PROCESSOR_RELATIONSHIP;
+
+typedef enum _PROCESSOR_CACHE_TYPE {
+    CacheUnified = 0,
+    CacheInstruction = 1,
+    CacheData = 2,
+    CacheTrace = 3
+} PROCESSOR_CACHE_TYPE;
+
+typedef struct _CACHE_RELATIONSHIP {
+    BYTE Level;
+    BYTE Associativity;
+    WORD LineSize;
+    DWORD CacheSize;
+    PROCESSOR_CACHE_TYPE Type;
+    BYTE Reserved[18];
+    WORD GroupCount;
+    GROUP_AFFINITY GroupMask;
+} CACHE_RELATIONSHIP;
+
+typedef struct _SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX {
+    LOGICAL_PROCESSOR_RELATIONSHIP Relationship;
+    DWORD Size;
+    union {
+        PROCESSOR_RELATIONSHIP Processor;
+        CACHE_RELATIONSHIP Cache;
+    };
+} SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, *PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX;
+
+typedef struct _RUNTIME_FUNCTION {
+    DWORD BeginAddress;
+    DWORD EndAddress;
+    DWORD UnwindData;
+} RUNTIME_FUNCTION, *PRUNTIME_FUNCTION;
+
+typedef struct _CONTEXT {
+    DWORD ContextFlags;
+    DWORD64 Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi;
+    DWORD64 R8, R9, R10, R11, R12, R13, R14, R15;
+    DWORD64 Rip;
+    DWORD EFlags;
+} CONTEXT, *PCONTEXT;
+
+typedef struct _EXCEPTION_RECORD {
+    DWORD ExceptionCode;
+    DWORD ExceptionFlags;
+    struct _EXCEPTION_RECORD *ExceptionRecord;
+    PVOID ExceptionAddress;
+    DWORD NumberParameters;
+    ULONG_PTR ExceptionInformation[15];
+} EXCEPTION_RECORD, *PEXCEPTION_RECORD;
+
+typedef struct _EXCEPTION_POINTERS {
+    PEXCEPTION_RECORD ExceptionRecord;
+    PCONTEXT ContextRecord;
+} EXCEPTION_POINTERS, *PEXCEPTION_POINTERS;
+
+typedef LONG (WINAPI *PVECTORED_EXCEPTION_HANDLER)(PEXCEPTION_POINTERS ExceptionInfo);
+typedef LONG (WINAPI *LPTOP_LEVEL_EXCEPTION_FILTER)(PEXCEPTION_POINTERS ExceptionInfo);
+typedef DWORD (WINAPI *LPTHREAD_START_ROUTINE)(LPVOID lpThreadParameter);
+
+typedef struct _OVERLAPPED {
+    ULONG_PTR Internal;
+    ULONG_PTR InternalHigh;
+    union {
+        struct { DWORD Offset; DWORD OffsetHigh; };
+        PVOID Pointer;
+    };
+    HANDLE hEvent;
+} OVERLAPPED, *LPOVERLAPPED;
+
+typedef struct _WIN32_FIND_DATAW {
+    DWORD dwFileAttributes;
+    FILETIME ftCreationTime;
+    FILETIME ftLastAccessTime;
+    FILETIME ftLastWriteTime;
+    DWORD nFileSizeHigh;
+    DWORD nFileSizeLow;
+    DWORD dwReserved0;
+    DWORD dwReserved1;
+    WCHAR cFileName[MAX_PATH];
+    WCHAR cAlternateFileName[14];
+} WIN32_FIND_DATAW, *LPWIN32_FIND_DATAW;
 
 /* ---- High-resolution monotonic clock (Golden Rule §6: sceKernelReadTsc) ---- */
 static inline BOOL QueryPerformanceFrequency(LARGE_INTEGER *lpFrequency) {
@@ -132,7 +440,79 @@ static inline ULONGLONG GetTickCount64(void) {
     return freq.QuadPart > 0 ? (ULONGLONG)((now.QuadPart * 1000LL) / freq.QuadPart) : 0;
 }
 
-/* ---- Sleep / Thread Yield / IDs ---- */
+static inline DWORD GetTickCount(void) {
+    return (DWORD)GetTickCount64();
+}
+
+static inline void GetSystemTimeAsFileTime(FILETIME *ft) {
+    if (!ft) return;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    uint64_t t = ((uint64_t)ts.tv_sec + 11644473600ULL) * 10000000ULL + (uint64_t)(ts.tv_nsec / 100);
+    ft->dwLowDateTime = (DWORD)(t & 0xFFFFFFFFu);
+    ft->dwHighDateTime = (DWORD)(t >> 32);
+}
+
+static inline void GetSystemTime(SYSTEMTIME *st) {
+    if (!st) return;
+    time_t now = time(NULL);
+    struct tm tm_utc;
+    gmtime_r(&now, &tm_utc);
+    st->wYear = (WORD)(tm_utc.tm_year + 1900);
+    st->wMonth = (WORD)(tm_utc.tm_mon + 1);
+    st->wDayOfWeek = (WORD)tm_utc.tm_wday;
+    st->wDay = (WORD)tm_utc.tm_mday;
+    st->wHour = (WORD)tm_utc.tm_hour;
+    st->wMinute = (WORD)tm_utc.tm_min;
+    st->wSecond = (WORD)tm_utc.tm_sec;
+    st->wMilliseconds = 0;
+}
+
+static inline void GetLocalTime(SYSTEMTIME *st) {
+    GetSystemTime(st);
+}
+
+/* ---- Process / Thread / System Info ---- */
+static inline HANDLE GetCurrentProcess(void) { return (HANDLE)(uintptr_t)0xFFFFFFFFFFFFFFFFULL; }
+static inline HANDLE GetCurrentThread(void)  { return (HANDLE)(uintptr_t)pthread_self(); }
+static inline DWORD GetCurrentProcessId(void) { return (DWORD)getpid(); }
+static inline DWORD GetCurrentThreadId(void) { return (DWORD)(uintptr_t)pthread_self(); }
+static inline DWORD GetCurrentProcessorNumber(void) { return 0; }
+
+static inline void GetSystemInfo(LPSYSTEM_INFO si) {
+    if (!si) return;
+    memset(si, 0, sizeof(*si));
+    si->dwPageSize = 4096;
+    si->dwAllocationGranularity = 65536;
+    si->dwNumberOfProcessors = 8;
+    si->dwActiveProcessorMask = 0xFF;
+}
+
+static inline BOOL GlobalMemoryStatusEx(LPMEMORYSTATUSEX ms) {
+    if (!ms || ms->dwLength < sizeof(MEMORYSTATUSEX)) return FALSE;
+    uint64_t total = 12ULL << 30;
+    ms->dwMemoryLoad = 25;
+    ms->ullTotalPhys = total;
+    ms->ullAvailPhys = 10ULL << 30;
+    ms->ullTotalPageFile = total;
+    ms->ullAvailPageFile = 10ULL << 30;
+    ms->ullTotalVirtual = 128ULL << 30;
+    ms->ullAvailVirtual = 100ULL << 30;
+    ms->ullAvailExtendedVirtual = 0;
+    return TRUE;
+}
+
+static inline BOOL GetLogicalProcessorInformationEx(
+    LOGICAL_PROCESSOR_RELATIONSHIP rel,
+    PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX buf,
+    DWORD *len
+) {
+    (void)rel; (void)buf;
+    if (len) *len = 0;
+    errno = EINVAL;
+    return FALSE;
+}
+
 static inline void Sleep(DWORD dwMilliseconds) {
     if (dwMilliseconds == 0) {
         sched_yield();
@@ -145,10 +525,7 @@ static inline void Sleep(DWORD dwMilliseconds) {
 #endif
 }
 
-static inline BOOL SwitchToThread(void) {
-    sched_yield();
-    return TRUE;
-}
+static inline BOOL SwitchToThread(void) { sched_yield(); return TRUE; }
 
 static inline void YieldProcessor(void) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -156,17 +533,81 @@ static inline void YieldProcessor(void) {
 #endif
 }
 
-static inline DWORD GetCurrentThreadId(void) {
-    return (DWORD)(uintptr_t)pthread_self();
+static inline DWORD GetLastError(void) { return (DWORD)errno; }
+static inline void SetLastError(DWORD err) { errno = (int)err; }
+static inline void OutputDebugStringA(LPCSTR s) { if (s) fputs(s, stderr); }
+
+static inline BOOL SetThreadPriority(HANDLE h, int prio) { (void)h; (void)prio; return TRUE; }
+static inline DWORD_PTR SetThreadAffinityMask(HANDLE h, DWORD_PTR mask) { (void)h; return mask ? mask : 1; }
+static inline HRESULT SetThreadDescription(HANDLE h, LPCWSTR desc) { (void)h; (void)desc; return 0; }
+static inline BOOL GetProcessAffinityMask(HANDLE h, DWORD_PTR *pm, DWORD_PTR *sm) {
+    (void)h;
+    if (pm) *pm = 0xFF;
+    if (sm) *sm = 0xFF;
+    return TRUE;
+}
+static inline BOOL SetPriorityClass(HANDLE h, DWORD cls) { (void)h; (void)cls; return TRUE; }
+static inline HANDLE OpenThread(DWORD acc, BOOL inh, DWORD tid) { (void)acc; (void)inh; (void)tid; return NULL; }
+static inline DWORD SuspendThread(HANDLE h) { (void)h; return 0; }
+static inline DWORD ResumeThread(HANDLE h) { (void)h; return 0; }
+static inline BOOL GetThreadContext(HANDLE h, PCONTEXT ctx) { (void)h; if (ctx) memset(ctx, 0, sizeof(*ctx)); return FALSE; }
+static inline BOOL CloseHandle(HANDLE h) { (void)h; return TRUE; }
+
+/* ---- VirtualAlloc / VirtualFree / VirtualProtect (host fallback; guest uses fefw_memory_ps5.cpp) ---- */
+static inline int _win32_prot_to_posix(DWORD p) {
+    switch (p & 0xFFu) {
+        case PAGE_READONLY: return PROT_READ;
+        case PAGE_READWRITE:
+        case PAGE_WRITECOPY: return PROT_READ | PROT_WRITE;
+        case PAGE_EXECUTE: return PROT_EXEC;
+        case PAGE_EXECUTE_READ: return PROT_READ | PROT_EXEC;
+        case PAGE_EXECUTE_READWRITE: return PROT_READ | PROT_WRITE | PROT_EXEC;
+        default: return PROT_NONE;
+    }
 }
 
-static inline DWORD GetLastError(void) {
-    return (DWORD)errno;
+static inline LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot) {
+    if (size == 0) return NULL;
+    int pp = (type & MEM_COMMIT) ? _win32_prot_to_posix(prot) : PROT_NONE;
+    void *p = mmap(addr, size, pp, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return (p == MAP_FAILED) ? NULL : p;
 }
 
-static inline void SetLastError(DWORD err) {
-    errno = (int)err;
+static inline BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
+    (void)type;
+    if (!addr) return FALSE;
+    return munmap(addr, size ? size : 4096) == 0 ? TRUE : FALSE;
 }
+
+static inline BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD newProt, DWORD *oldProt) {
+    if (oldProt) *oldProt = PAGE_READWRITE;
+    return mprotect(addr, size, _win32_prot_to_posix(newProt)) == 0 ? TRUE : FALSE;
+}
+
+static inline SIZE_T VirtualQuery(LPCVOID addr, PMEMORY_BASIC_INFORMATION mbi, SIZE_T len) {
+    if (!mbi || len < sizeof(MEMORY_BASIC_INFORMATION)) return 0;
+    memset(mbi, 0, sizeof(*mbi));
+    mbi->BaseAddress = (PVOID)((uintptr_t)addr & ~4095ULL);
+    mbi->AllocationBase = mbi->BaseAddress;
+    mbi->RegionSize = 4096;
+    mbi->State = MEM_COMMIT;
+    mbi->Protect = PAGE_READWRITE;
+    mbi->Type = MEM_PRIVATE;
+    return sizeof(MEMORY_BASIC_INFORMATION);
+}
+
+static inline void RaiseException(DWORD code, DWORD flags, DWORD nArgs, const ULONG_PTR *args) {
+    (void)code; (void)flags; (void)nArgs; (void)args;
+    abort();
+}
+
+static inline PVOID AddVectoredExceptionHandler(ULONG first, PVECTORED_EXCEPTION_HANDLER handler) {
+    (void)first; (void)handler;
+    return (PVOID)(uintptr_t)1;
+}
+
+static inline ULONG RemoveVectoredExceptionHandler(PVOID handle) { (void)handle; return 1; }
+static inline LPTOP_LEVEL_EXCEPTION_FILTER SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f) { (void)f; return NULL; }
 
 /* ---- CRITICAL_SECTION ---- */
 typedef struct _CRITICAL_SECTION {
@@ -180,119 +621,279 @@ static inline void InitializeCriticalSection(CRITICAL_SECTION *cs) {
     pthread_mutex_init(&cs->mtx, &attr);
     pthread_mutexattr_destroy(&attr);
 }
+static inline void DeleteCriticalSection(CRITICAL_SECTION *cs) { pthread_mutex_destroy(&cs->mtx); }
+static inline void EnterCriticalSection(CRITICAL_SECTION *cs) { pthread_mutex_lock(&cs->mtx); }
+static inline BOOL TryEnterCriticalSection(CRITICAL_SECTION *cs) { return pthread_mutex_trylock(&cs->mtx) == 0 ? TRUE : FALSE; }
+static inline void LeaveCriticalSection(CRITICAL_SECTION *cs) { pthread_mutex_unlock(&cs->mtx); }
 
-static inline void DeleteCriticalSection(CRITICAL_SECTION *cs) {
-    pthread_mutex_destroy(&cs->mtx);
-}
-
-static inline void EnterCriticalSection(CRITICAL_SECTION *cs) {
-    pthread_mutex_lock(&cs->mtx);
-}
-
-static inline BOOL TryEnterCriticalSection(CRITICAL_SECTION *cs) {
-    return pthread_mutex_trylock(&cs->mtx) == 0 ? TRUE : FALSE;
-}
-
-static inline void LeaveCriticalSection(CRITICAL_SECTION *cs) {
-    pthread_mutex_unlock(&cs->mtx);
-}
-
-/* ---- SRWLOCK & CONDITION_VARIABLE ---- */
+/* ---- Pointer-sized SRWLOCK & CONDITION_VARIABLE (matches Windows ABI sizeof == sizeof(void*)) ---- */
 typedef struct _SRWLOCK {
-    pthread_rwlock_t rw;
-    int initialized;
+    void *Ptr;
 } SRWLOCK;
 
-#define SRWLOCK_INIT { PTHREAD_RWLOCK_INITIALIZER, 1 }
+#define SRWLOCK_INIT { NULL }
 
-static inline void InitializeSRWLock(SRWLOCK *lock) {
-    pthread_rwlock_init(&lock->rw, NULL);
-    lock->initialized = 1;
+static inline pthread_rwlock_t *_win32_srw_get(SRWLOCK *lock) {
+    pthread_rwlock_t *rw = (pthread_rwlock_t *)__atomic_load_n(&lock->Ptr, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(rw != NULL, 1)) return rw;
+    pthread_rwlock_t *fresh = (pthread_rwlock_t *)malloc(sizeof(pthread_rwlock_t));
+    pthread_rwlock_init(fresh, NULL);
+    void *expected = NULL;
+    if (__atomic_compare_exchange_n(&lock->Ptr, &expected, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return fresh;
+    }
+    pthread_rwlock_destroy(fresh);
+    free(fresh);
+    return (pthread_rwlock_t *)expected;
 }
 
-static inline void AcquireSRWLockExclusive(SRWLOCK *lock) {
-    pthread_rwlock_wrlock(&lock->rw);
-}
+static inline void InitializeSRWLock(SRWLOCK *lock) { __atomic_store_n(&lock->Ptr, NULL, __ATOMIC_RELEASE); }
+static inline void AcquireSRWLockExclusive(SRWLOCK *lock) { pthread_rwlock_wrlock(_win32_srw_get(lock)); }
+static inline void ReleaseSRWLockExclusive(SRWLOCK *lock) { pthread_rwlock_unlock(_win32_srw_get(lock)); }
+static inline BOOL TryAcquireSRWLockExclusive(SRWLOCK *lock) { return pthread_rwlock_trywrlock(_win32_srw_get(lock)) == 0 ? TRUE : FALSE; }
+static inline void AcquireSRWLockShared(SRWLOCK *lock) { pthread_rwlock_rdlock(_win32_srw_get(lock)); }
+static inline void ReleaseSRWLockShared(SRWLOCK *lock) { pthread_rwlock_unlock(_win32_srw_get(lock)); }
+static inline BOOL TryAcquireSRWLockShared(SRWLOCK *lock) { return pthread_rwlock_tryrdlock(_win32_srw_get(lock)) == 0 ? TRUE : FALSE; }
 
-static inline void ReleaseSRWLockExclusive(SRWLOCK *lock) {
-    pthread_rwlock_unlock(&lock->rw);
-}
-
-static inline void AcquireSRWLockShared(SRWLOCK *lock) {
-    pthread_rwlock_rdlock(&lock->rw);
-}
-
-static inline void ReleaseSRWLockShared(SRWLOCK *lock) {
-    pthread_rwlock_unlock(&lock->rw);
-}
+typedef struct _WIN32_CV_IMPL {
+    pthread_mutex_t aux_mtx;
+    pthread_cond_t cv;
+} _WIN32_CV_IMPL;
 
 typedef struct _CONDITION_VARIABLE {
-    pthread_cond_t cv;
+    void *Ptr;
 } CONDITION_VARIABLE;
 
-#define CONDITION_VARIABLE_INIT { PTHREAD_COND_INITIALIZER }
+#define CONDITION_VARIABLE_INIT { NULL }
 
-static inline void InitializeConditionVariable(CONDITION_VARIABLE *cv) {
-    pthread_cond_init(&cv->cv, NULL);
+static inline _WIN32_CV_IMPL *_win32_cv_get(CONDITION_VARIABLE *cv) {
+    _WIN32_CV_IMPL *impl = (_WIN32_CV_IMPL *)__atomic_load_n(&cv->Ptr, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(impl != NULL, 1)) return impl;
+    _WIN32_CV_IMPL *fresh = (_WIN32_CV_IMPL *)malloc(sizeof(_WIN32_CV_IMPL));
+    pthread_mutex_init(&fresh->aux_mtx, NULL);
+    pthread_cond_init(&fresh->cv, NULL);
+    void *expected = NULL;
+    if (__atomic_compare_exchange_n(&cv->Ptr, &expected, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return fresh;
+    }
+    pthread_cond_destroy(&fresh->cv);
+    pthread_mutex_destroy(&fresh->aux_mtx);
+    free(fresh);
+    return (_WIN32_CV_IMPL *)expected;
 }
 
-static inline void WakeConditionVariable(CONDITION_VARIABLE *cv) {
-    pthread_cond_signal(&cv->cv);
-}
+static inline void InitializeConditionVariable(CONDITION_VARIABLE *cv) { __atomic_store_n(&cv->Ptr, NULL, __ATOMIC_RELEASE); }
+static inline void WakeConditionVariable(CONDITION_VARIABLE *cv) { pthread_cond_signal(&_win32_cv_get(cv)->cv); }
+static inline void WakeAllConditionVariable(CONDITION_VARIABLE *cv) { pthread_cond_broadcast(&_win32_cv_get(cv)->cv); }
 
-static inline void WakeAllConditionVariable(CONDITION_VARIABLE *cv) {
-    pthread_cond_broadcast(&cv->cv);
-}
-
-static inline BOOL SleepConditionVariableCS(
-    CONDITION_VARIABLE *cv,
-    CRITICAL_SECTION *cs,
-    DWORD dwMilliseconds
-) {
+static inline BOOL SleepConditionVariableCS(CONDITION_VARIABLE *cv, CRITICAL_SECTION *cs, DWORD dwMilliseconds) {
+    _WIN32_CV_IMPL *impl = _win32_cv_get(cv);
     if (dwMilliseconds == INFINITE) {
-        return pthread_cond_wait(&cv->cv, &cs->mtx) == 0 ? TRUE : FALSE;
+        return pthread_cond_wait(&impl->cv, &cs->mtx) == 0 ? TRUE : FALSE;
     }
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_sec += (time_t)(dwMilliseconds / 1000u);
     ts.tv_nsec += (long)(dwMilliseconds % 1000u) * 1000000L;
-    if (ts.tv_nsec >= 1000000000L) {
-        ts.tv_sec += 1;
-        ts.tv_nsec -= 1000000000L;
-    }
-    int rc = pthread_cond_timedwait(&cv->cv, &cs->mtx, &ts);
-    if (rc == ETIMEDOUT) {
-        errno = ETIMEDOUT;
-        return FALSE;
-    }
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000L; }
+    int rc = pthread_cond_timedwait(&impl->cv, &cs->mtx, &ts);
+    if (rc == ETIMEDOUT) { errno = ERROR_TIMEOUT; return FALSE; }
     return rc == 0 ? TRUE : FALSE;
 }
 
+static inline BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *cv, SRWLOCK *srw, DWORD dwMilliseconds, ULONG flags) {
+    _WIN32_CV_IMPL *impl = _win32_cv_get(cv);
+    pthread_rwlock_t *rw = _win32_srw_get(srw);
+    pthread_mutex_lock(&impl->aux_mtx);
+    pthread_rwlock_unlock(rw);
+    BOOL ok;
+    if (dwMilliseconds == INFINITE) {
+        ok = pthread_cond_wait(&impl->cv, &impl->aux_mtx) == 0 ? TRUE : FALSE;
+    } else {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += (time_t)(dwMilliseconds / 1000u);
+        ts.tv_nsec += (long)(dwMilliseconds % 1000u) * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000L; }
+        int rc = pthread_cond_timedwait(&impl->cv, &impl->aux_mtx, &ts);
+        if (rc == ETIMEDOUT) { errno = ERROR_TIMEOUT; ok = FALSE; }
+        else ok = (rc == 0) ? TRUE : FALSE;
+    }
+    pthread_mutex_unlock(&impl->aux_mtx);
+    if (flags & CONDITION_VARIABLE_LOCKMODE_SHARED) pthread_rwlock_rdlock(rw);
+    else pthread_rwlock_wrlock(rw);
+    return ok;
+}
+
+/* ---- Additional Win32 Process / Module / Timer / File Helpers ---- */
+static inline BOOL TerminateProcess(HANDLE h, UINT exitCode) { (void)h; _exit((int)exitCode); return TRUE; }
+static inline void ExitProcess(UINT exitCode) { _exit((int)exitCode); }
+static inline BOOL DeleteFileA(LPCSTR path) { return (path && unlink(path) == 0) ? TRUE : FALSE; }
+typedef struct _TIME_ZONE_INFORMATION {
+    LONG Bias;
+    WCHAR StandardName[32];
+    SYSTEMTIME StandardDate;
+    LONG StandardBias;
+    WCHAR DaylightName[32];
+    SYSTEMTIME DaylightDate;
+    LONG DaylightBias;
+} TIME_ZONE_INFORMATION, *LPTIME_ZONE_INFORMATION;
+static inline DWORD GetTimeZoneInformation(LPTIME_ZONE_INFORMATION tzi) {
+    if (tzi) memset(tzi, 0, sizeof(*tzi));
+    return 0;
+}
+static inline BOOL SetProcessAffinityMask(HANDLE h, DWORD_PTR mask) { (void)h; (void)mask; return TRUE; }
+static inline HMODULE GetModuleHandleA(LPCSTR name) { (void)name; return (HMODULE)(uintptr_t)0x400000; }
+static inline HMODULE GetModuleHandleW(LPCWSTR name) { (void)name; return (HMODULE)(uintptr_t)0x400000; }
+static inline BOOL GetModuleHandleExA(DWORD fl, LPCSTR name, HMODULE *out) { (void)fl; (void)name; if (out) *out = (HMODULE)(uintptr_t)0x400000; return TRUE; }
+static inline BOOL GetModuleHandleExW(DWORD fl, LPCWSTR name, HMODULE *out) { (void)fl; (void)name; if (out) *out = (HMODULE)(uintptr_t)0x400000; return TRUE; }
+static inline BOOL ReadProcessMemory(HANDLE h, LPCVOID base, LPVOID buf, SIZE_T sz, SIZE_T *nread) {
+    (void)h;
+    if (!base || !buf) return FALSE;
+    memcpy(buf, base, sz);
+    if (nread) *nread = sz;
+    return TRUE;
+}
+static inline BOOL DuplicateHandle(HANDLE sp, HANDLE sh, HANDLE tp, HANDLE *th, DWORD acc, BOOL inh, DWORD opt) {
+    (void)sp; (void)tp; (void)acc; (void)inh; (void)opt;
+    if (th) *th = sh;
+    return TRUE;
+}
+static inline BOOL GetThreadTimes(HANDLE h, FILETIME *ct, FILETIME *et, FILETIME *kt, FILETIME *ut) {
+    (void)h;
+    if (ct) memset(ct, 0, sizeof(*ct));
+    if (et) memset(et, 0, sizeof(*et));
+    if (kt) memset(kt, 0, sizeof(*kt));
+    if (ut) memset(ut, 0, sizeof(*ut));
+    return TRUE;
+}
+static inline HANDLE CreateMutexA(PVOID sa, BOOL initOwner, LPCSTR name) { (void)sa; (void)initOwner; (void)name; return (HANDLE)(uintptr_t)1; }
+static inline HANDLE CreateMutexW(PVOID sa, BOOL initOwner, LPCWSTR name) { (void)sa; (void)initOwner; (void)name; return (HANDLE)(uintptr_t)1; }
+static inline BOOL ReleaseMutex(HANDLE h) { (void)h; return TRUE; }
+static inline HANDLE CreateWaitableTimerExW(PVOID sa, LPCWSTR name, DWORD fl, DWORD acc) { (void)sa; (void)name; (void)fl; (void)acc; return NULL; }
+static inline BOOL SetWaitableTimer(HANDLE h, const LARGE_INTEGER *due, LONG period, PVOID comp, PVOID arg, BOOL resume) {
+    (void)h; (void)due; (void)period; (void)comp; (void)arg; (void)resume;
+    return FALSE;
+}
+static inline DWORD WaitForSingleObject(HANDLE h, DWORD ms) { (void)h; if (ms && ms != INFINITE) Sleep(ms); return WAIT_OBJECT_0; }
+static inline BOOL ReadFile(HANDLE h, LPVOID buf, DWORD n, DWORD *nread, LPOVERLAPPED ov) {
+    (void)ov;
+    int fd = (int)(intptr_t)h;
+    ssize_t r = read(fd, buf, (size_t)n);
+    if (r < 0) return FALSE;
+    if (nread) *nread = (DWORD)r;
+    return TRUE;
+}
+static inline BOOL WriteFile(HANDLE h, LPCVOID buf, DWORD n, DWORD *nwritten, LPOVERLAPPED ov) {
+    (void)ov;
+    int fd = (int)(intptr_t)h;
+    ssize_t w = write(fd, buf, (size_t)n);
+    if (w < 0) return FALSE;
+    if (nwritten) *nwritten = (DWORD)w;
+    return TRUE;
+}
+typedef struct _PROCESSOR_NUMBER {
+    WORD Group;
+    BYTE Number;
+    BYTE Reserved;
+} PROCESSOR_NUMBER, *PPROCESSOR_NUMBER;
+static inline LANGID GetUserDefaultUILanguage(void) { return 0x0409u; /* en-US */ }
+static inline BOOL QueryThreadCycleTime(HANDLE h, ULONG64 *cycles) {
+    (void)h;
+    if (cycles) { LARGE_INTEGER c; QueryPerformanceCounter(&c); *cycles = (ULONG64)c.QuadPart; }
+    return TRUE;
+}
+static inline BOOL IsBadReadPtr(const void *lp, UINT_PTR ucb) { (void)ucb; return lp == NULL ? TRUE : FALSE; }
+static inline void *GetProcAddress(HMODULE h, LPCSTR name) { (void)h; (void)name; return NULL; }
+static inline LPCH GetEnvironmentStringsA(void) { static char empty[2] = {0, 0}; return empty; }
+static inline BOOL FreeEnvironmentStringsA(LPCH p) { (void)p; return TRUE; }
+static inline LSTATUS RegGetValueW(HKEY h, LPCWSTR sub, LPCWSTR val, DWORD fl, DWORD *type, PVOID data, DWORD *cb) {
+    (void)h; (void)sub; (void)val; (void)fl; (void)type; (void)data; (void)cb;
+    return ERROR_FILE_NOT_FOUND;
+}
+static inline DWORD GetFileAttributesA(LPCSTR path) {
+    struct stat st;
+    if (!path || stat(path, &st) != 0) return INVALID_FILE_ATTRIBUTES;
+    return S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+}
+static inline HANDLE CreateFileA(LPCSTR path, DWORD acc, DWORD sh, PVOID sa, DWORD disp, DWORD fl, HANDLE tmpl) {
+    (void)sh; (void)sa; (void)fl; (void)tmpl;
+    if (!path) return INVALID_HANDLE_VALUE;
+    int oflags = (acc & GENERIC_WRITE) ? ((acc & GENERIC_READ) ? O_RDWR : O_WRONLY) : O_RDONLY;
+    if (disp == CREATE_ALWAYS) oflags |= O_CREAT | O_TRUNC;
+    else if (disp == OPEN_ALWAYS) oflags |= O_CREAT;
+    else if (disp == CREATE_NEW) oflags |= O_CREAT | O_EXCL;
+    int fd = open(path, oflags, 0644);
+    return (fd < 0) ? INVALID_HANDLE_VALUE : (HANDLE)(intptr_t)fd;
+}
+static inline DWORD GetModuleFileNameW(HMODULE h, LPWSTR buf, DWORD sz) {
+    (void)h;
+    const char *p = "/app0/eboot.bin";
+    if (!buf || sz == 0) return 0;
+    size_t n = strlen(p);
+    if (n >= sz) n = sz - 1;
+    for (size_t i = 0; i < n; ++i) buf[i] = (WCHAR)(unsigned char)p[i];
+    buf[n] = 0;
+    return (DWORD)n;
+}
+
+/* ---- UTF-16 <-> UTF-8 helpers (PS5 wchar_t is 2 bytes UTF-16LE!) ---- */
+static inline int WideCharToMultiByte(UINT cp, DWORD fl, LPCWSTR src, int srclen, LPSTR dst, int dstlen, LPCSTR dc, BOOL *ud) {
+    (void)cp; (void)fl; (void)dc; (void)ud;
+    if (!src) return 0;
+    size_t n = 0;
+    if (srclen < 0) { while (src[n]) ++n; ++n; } else { n = (size_t)srclen; }
+    if (!dst || dstlen == 0) return (int)n;
+    size_t out = (n < (size_t)dstlen) ? n : (size_t)dstlen;
+    for (size_t i = 0; i < out; ++i) dst[i] = (src[i] < 128) ? (char)src[i] : '?';
+    return (int)out;
+}
+
+static inline int MultiByteToWideChar(UINT cp, DWORD fl, LPCSTR src, int srclen, LPWSTR dst, int dstlen) {
+    (void)cp; (void)fl;
+    if (!src) return 0;
+    size_t n = (srclen < 0) ? (strlen(src) + 1) : (size_t)srclen;
+    if (!dst || dstlen == 0) return (int)n;
+    size_t out = (n < (size_t)dstlen) ? n : (size_t)dstlen;
+    for (size_t i = 0; i < out; ++i) dst[i] = (WCHAR)(unsigned char)src[i];
+    return (int)out;
+}
+
+/* ---- Registry / Module stubs ---- */
+static inline LSTATUS RegGetValueA(HKEY h, LPCSTR sub, LPCSTR val, DWORD fl, DWORD *type, PVOID data, DWORD *cb) {
+    (void)h; (void)sub; (void)val; (void)fl; (void)type; (void)data; (void)cb;
+    return ERROR_FILE_NOT_FOUND;
+}
+static inline DWORD GetModuleFileNameA(HMODULE h, LPSTR buf, DWORD sz) {
+    (void)h;
+    const char *p = "/app0/eboot.bin";
+    if (!buf || sz == 0) return 0;
+    size_t n = strlen(p);
+    if (n >= sz) n = sz - 1;
+    memcpy(buf, p, n);
+    buf[n] = '\0';
+    return (DWORD)n;
+}
+static inline DWORD GetEnvironmentVariableA(LPCSTR name, LPSTR buf, DWORD sz) {
+    const char *v = name ? getenv(name) : NULL;
+    if (!v) return 0;
+    size_t n = strlen(v);
+    if (!buf || sz == 0) return (DWORD)(n + 1);
+    if (n >= sz) return (DWORD)(n + 1);
+    memcpy(buf, v, n + 1);
+    return (DWORD)n;
+}
+
 /* ---- Interlocked Atomics ---- */
-static inline LONG InterlockedIncrement(volatile LONG *addend) {
-    return __atomic_add_fetch(addend, 1, __ATOMIC_SEQ_CST);
+static inline LONG InterlockedIncrement(volatile LONG *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
+static inline LONG InterlockedDecrement(volatile LONG *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
+static inline LONG InterlockedExchange(volatile LONG *t, LONG v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+static inline LONG InterlockedCompareExchange(volatile LONG *d, LONG e, LONG c) {
+    __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return c;
 }
-
-static inline LONG InterlockedDecrement(volatile LONG *addend) {
-    return __atomic_sub_fetch(addend, 1, __ATOMIC_SEQ_CST);
-}
-
-static inline LONG InterlockedExchange(volatile LONG *target, LONG value) {
-    return __atomic_exchange_n(target, value, __ATOMIC_SEQ_CST);
-}
-
-static inline LONG InterlockedCompareExchange(volatile LONG *dest, LONG exch, LONG cmp) {
-    __atomic_compare_exchange_n(dest, &cmp, exch, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-    return cmp;
-}
-
-static inline LONGLONG InterlockedIncrement64(volatile LONGLONG *addend) {
-    return __atomic_add_fetch(addend, 1, __ATOMIC_SEQ_CST);
-}
-
-static inline LONGLONG InterlockedExchangeAdd64(volatile LONGLONG *addend, LONGLONG value) {
-    return __atomic_fetch_add(addend, value, __ATOMIC_SEQ_CST);
-}
+static inline LONGLONG InterlockedIncrement64(volatile LONGLONG *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
+static inline LONGLONG InterlockedExchangeAdd64(volatile LONGLONG *a, LONGLONG v) { return __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
 
 #ifdef __cplusplus
 }
