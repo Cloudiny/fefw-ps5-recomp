@@ -167,6 +167,7 @@ def main() -> int:
         "-DWIN32_LEAN_AND_MEAN",
         "-DNDEBUG",
         "-DVK_NO_PROTOTYPES",
+        "-DIMGUI_IMPL_VULKAN_USE_VOLK",
         "-DZSTD_DISABLE_ASM",
         "-Os",
         "-mfma",
@@ -290,6 +291,7 @@ def main() -> int:
         [
             "-m", "elf_x86_64", "-pie", "--eh-frame-hdr",
             "--no-dependent-libraries",
+            "--wrap=fopen",
             "-z", "max-page-size=0x4000",
             "-mllvm", "-emulated-tls",
             "-T", str(PROJECT_ROOT / "ps5" / "ps5-port.ld"),

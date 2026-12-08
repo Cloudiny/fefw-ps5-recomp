@@ -337,8 +337,18 @@ bool decommit(uint64_t addr, uint64_t size) {
 bool protect(uint64_t addr, uint64_t size, Prot p) {
     if (size == 0) return true;
 #ifdef __PROSPERO__
-    const uint64_t p0 = align_dn(addr, FEFW_PS5_HW_PAGE_SIZE);
-    const uint64_t p1 = align_up(addr + size, FEFW_PS5_HW_PAGE_SIZE);
+    /*
+     * PS5 hardware pages are 16 KiB while Switch NSO segments / RELRO are 4 KiB aligned.
+     * When restricting permissions (R / RX / None), shrink inward to whole 16 KiB pages so
+     * a 4 KiB .rodata/.relro boundary never marks adjacent writable .data/.bss read-only.
+     * When granting write permission (RW / RWX), expand outward to cover the full 16 KiB pages.
+     */
+    const bool grants_write = (p == Prot::RW || p == Prot::RWX);
+    const uint64_t p0 = grants_write ? align_dn(addr, FEFW_PS5_HW_PAGE_SIZE)
+                                     : align_up(addr, FEFW_PS5_HW_PAGE_SIZE);
+    const uint64_t p1 = grants_write ? align_up(addr + size, FEFW_PS5_HW_PAGE_SIZE)
+                                     : align_dn(addr + size, FEFW_PS5_HW_PAGE_SIZE);
+    if (p1 <= p0) return true;
     return sceKernelMprotect(reinterpret_cast<void *>(p0), p1 - p0, ps5_prot(p)) == 0;
 #else
     (void)addr; (void)p;
@@ -360,7 +370,49 @@ uint64_t alloc_kernel(uint64_t size, uint64_t align) {
 
 bool is_mapped(uint64_t addr, uint64_t size) {
     if (size == 0) return true;
-    return fefw_ps5_is_guest_va(static_cast<uintptr_t>(addr));
+    if (addr + size < addr) return false;
+    const uint64_t end = addr + size;
+    const uint64_t u0 = align_dn(addr, kGran);
+    const uint64_t u1 = align_up(end, kGran);
+    /* 1. Check fixed regions (NSO modules, stacks, kernel, remote) */
+    {
+        std::lock_guard lk(g_fixed_mu);
+        auto it = g_fixed.upper_bound(addr);
+        if (it != g_fixed.begin()) {
+            --it;
+            if (addr >= it->first && end <= it->first + it->second.size) {
+                for (uint64_t u = u0; u < u1; u += kGran) {
+                    if (it->second.units.find(u) == it->second.units.end()) return false;
+                }
+                return true;
+            }
+        }
+    }
+    /* 2. Check guest heap & dual-VA aliases */
+    {
+        std::lock_guard lk(g_heap_mu);
+        if (g_heap_size > 0 && addr >= kHeapBase && end <= kHeapBase + g_heap_size) {
+            const uint64_t p0 = (addr - kHeapBase) / kPage;
+            const uint64_t p1 = align_up(end - kHeapBase, kPage) / kPage;
+            for (uint64_t p = p0; p < p1; ++p) {
+                if (p >= g_heap_cls.size() || g_heap_cls[p] < 2) return false;
+            }
+            return true;
+        }
+        auto it = g_aliases.upper_bound(addr);
+        if (it != g_aliases.begin()) {
+            --it;
+            if (addr >= it->first && end <= it->first + it->second.size) {
+                const uint64_t off_base = it->second.offset;
+                for (uint64_t u = u0; u < u1; u += kGran) {
+                    size_t idx = static_cast<size_t>((off_base + (u - it->first)) / kGran);
+                    if (idx >= g_heap_phys.size() || g_heap_phys[idx] < 0) return false;
+                }
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void kernel_mark_pinned(uint64_t, uint64_t) {}
@@ -370,8 +422,8 @@ void unmapped_release(uint64_t, uint64_t) {}
 bool heap_create(uint64_t reserve_bytes) {
     std::lock_guard lk(g_heap_mu);
     if (g_heap_size != 0) return true;
-    uint64_t sz = reserve_bytes ? align_up(reserve_bytes, kGran) : g_default_heap.load();
-    if (sz == 0) sz = 8ULL << 30;
+    /* Reserve the full 12 GiB Switch 2 virtual heap window (0 physical DMEM until touched via lazy fault). */
+    uint64_t sz = std::max<uint64_t>(reserve_bytes ? align_up(reserve_bytes, kGran) : kHeapMax, kHeapMax);
     if (sz > kHeapMax) sz = kHeapMax;
 #ifdef __PROSPERO__
     void *hva = reinterpret_cast<void *>(kHeapBase);
@@ -393,7 +445,7 @@ bool heap_create(uint64_t reserve_bytes) {
     g_heap_phys.assign(static_cast<size_t>(sz / kGran), -1);
     g_heap_cls.assign(static_cast<size_t>(sz / kPage), 0);
     g_heap_committed = 0;
-    NXLOG_I(kTag, "heap_create OK: %llu MiB at 0x%llx (alias_va=%d)",
+    NXLOG_I(kTag, "heap_create OK: %llu MiB VA reserved at 0x%llx (lazy DMEM, alias_va=%d)",
             static_cast<unsigned long long>(sz >> 20), static_cast<unsigned long long>(kHeapBase),
             g_alias_reserved_va ? 1 : 0);
     return true;
@@ -408,11 +460,23 @@ bool heap_commit(uint64_t offset, uint64_t size) {
     if (size == 0) return true;
     std::lock_guard lk(g_heap_mu);
     if (offset > g_heap_size || size > g_heap_size - offset) return false;
+    /* Logical lazy commit: mark 4 KiB pages RW; physical 64 KiB DMEM is allocated on first touch in heap_lazy_fault(). */
+    const uint64_t p0 = offset / kPage;
+    const uint64_t p1 = align_up(offset + size, kPage) / kPage;
+    for (uint64_t p = p0; p < p1 && p < g_heap_cls.size(); ++p) {
+        g_heap_cls[p] = 3;
+    }
     const uint64_t u0 = offset / kGran;
     const uint64_t u1 = align_up(offset + size, kGran) / kGran;
     for (uint64_t u = u0; u < u1; ++u) {
-        if (!ensure_heap_unit_locked(u)) return false;
+        if (g_heap_phys[u] >= 0) {
+#ifdef __PROSPERO__
+            sceKernelMprotect(reinterpret_cast<void *>(kHeapBase + u * kGran), kGran,
+                              PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE);
+#endif
+        }
     }
+    g_heap_epoch.fetch_add(1, std::memory_order_release);
     return true;
 }
 
@@ -427,9 +491,9 @@ bool heap_decommit(uint64_t offset, uint64_t size) {
 #ifdef __PROSPERO__
             sceKernelMprotect(reinterpret_cast<void *>(kHeapBase + u * kGran), kGran, 0);
 #endif
-            const uint64_t p0 = (u * kGran) / kPage;
-            for (uint64_t i = 0; i < kGran / kPage && p0 + i < g_heap_cls.size(); ++i) g_heap_cls[p0 + i] = 1;
         }
+        const uint64_t p0 = (u * kGran) / kPage;
+        for (uint64_t i = 0; i < kGran / kPage && p0 + i < g_heap_cls.size(); ++i) g_heap_cls[p0 + i] = 1;
     }
     g_heap_epoch.fetch_add(1, std::memory_order_release);
     return true;
@@ -437,8 +501,15 @@ bool heap_decommit(uint64_t offset, uint64_t size) {
 
 bool heap_touch(uint64_t addr, uint64_t size) {
     if (size == 0) return true;
-    if (addr >= kHeapBase && addr < kHeapBase + g_heap_size) {
-        return heap_commit(addr - kHeapBase, size);
+    std::lock_guard lk(g_heap_mu);
+    if (g_heap_size > 0 && addr >= kHeapBase && addr < kHeapBase + g_heap_size) {
+        const uint64_t off = addr - kHeapBase;
+        const uint64_t clamped = std::min(size, g_heap_size - off);
+        const uint64_t u0 = off / kGran;
+        const uint64_t u1 = align_up(off + clamped, kGran) / kGran;
+        for (uint64_t u = u0; u < u1; ++u) {
+            if (!ensure_heap_unit_locked(u)) return false;
+        }
     }
     return true;
 }
@@ -446,6 +517,8 @@ bool heap_touch(uint64_t addr, uint64_t size) {
 bool heap_lazy_fault(uint64_t addr) {
     if (addr < kHeapBase || addr >= kHeapBase + g_heap_size) return false;
     std::lock_guard lk(g_heap_mu);
+    const uint64_t p = (addr - kHeapBase) / kPage;
+    if (p >= g_heap_cls.size() || g_heap_cls[p] < 2) return false;
     const uint64_t u = (addr - kHeapBase) / kGran;
     if (u >= g_heap_phys.size() || g_heap_phys[u] >= 0) return false;
     return ensure_heap_unit_locked(u);

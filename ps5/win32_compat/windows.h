@@ -10,6 +10,7 @@
 #ifndef FEFW_PS5_WIN32_COMPAT_WINDOWS_H
 #define FEFW_PS5_WIN32_COMPAT_WINDOWS_H
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -710,12 +711,34 @@ static inline BOOL GetProcessAffinityMask(HANDLE h, DWORD_PTR *pm, DWORD_PTR *sm
 }
 static inline BOOL SetPriorityClass(HANDLE h, DWORD cls) { (void)h; (void)cls; return TRUE; }
 static inline DWORD GetPriorityClass(HANDLE h) { (void)h; return NORMAL_PRIORITY_CLASS; }
+static inline void _w32_norm_path(const char *in, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    if (!in) { out[0] = '\0'; return; }
+    /* Strip Windows extended-length prefix \\?\ if present */
+    if (in[0] == '\\' && in[1] == '\\' && in[2] == '?' && in[3] == '\\') in += 4;
+    size_t i = 0;
+    while (in[i] && i + 1 < cap) {
+        out[i] = (in[i] == '\\') ? '/' : in[i];
+        ++i;
+    }
+    out[i] = '\0';
+}
+static inline void _w32_wide_to_norm(LPCWSTR in, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    if (!in) { out[0] = '\0'; return; }
+    if (in[0] == '\\' && in[1] == '\\' && in[2] == '?' && in[3] == '\\') in += 4;
+    size_t i = 0;
+    while (in[i] && i + 1 < cap) {
+        char c = (in[i] < 128) ? (char)in[i] : '?';
+        out[i] = (c == '\\') ? '/' : c;
+        ++i;
+    }
+    out[i] = '\0';
+}
 static inline DWORD GetFileAttributesW(LPCWSTR path) {
     if (!path) return INVALID_FILE_ATTRIBUTES;
-    char pbuf[1024];
-    size_t i = 0;
-    while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] < 128) ? (char)path[i] : '?'; ++i; }
-    pbuf[i] = '\0';
+    char pbuf[2048];
+    _w32_wide_to_norm(path, pbuf, sizeof(pbuf));
     struct stat st;
     if (stat(pbuf, &st) != 0) return INVALID_FILE_ATTRIBUTES;
     return S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
@@ -760,20 +783,50 @@ static inline int _win32_prot_to_posix(DWORD p) {
 
 static inline LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot) {
     if (size == 0) return NULL;
+    const uintptr_t kPg = 16384u; /* PS5 16 KiB hardware page */
     int pp = (type & MEM_COMMIT) ? _win32_prot_to_posix(prot) : PROT_NONE;
-    void *p = mmap(addr, size, pp, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (addr != NULL && (type & MEM_COMMIT) && !(type & MEM_RESERVE)) {
+        uintptr_t a = (uintptr_t)addr;
+        uintptr_t p0 = a & ~(kPg - 1u);
+        uintptr_t p1 = (a + (uintptr_t)size + kPg - 1u) & ~(kPg - 1u);
+        if (mprotect((void *)p0, (size_t)(p1 - p0), pp) == 0) return addr;
+        /* Fallback if region wasn't previously reserved */
+        void *p = mmap((void *)p0, (size_t)(p1 - p0), pp, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+        return (p == MAP_FAILED) ? NULL : addr;
+    }
+    uintptr_t a = (uintptr_t)addr;
+    uintptr_t p0 = a & ~(kPg - 1u);
+    size_t sz = (size_t)(((a + (uintptr_t)size + kPg - 1u) & ~(kPg - 1u)) - p0);
+    void *p = mmap((void *)p0, sz, pp, MAP_PRIVATE | MAP_ANON, -1, 0);
     return (p == MAP_FAILED) ? NULL : p;
 }
 
 static inline BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
-    (void)type;
     if (!addr) return FALSE;
-    return munmap(addr, size ? size : 4096) == 0 ? TRUE : FALSE;
+    const uintptr_t kPg = 16384u;
+    uintptr_t a = (uintptr_t)addr;
+    if (type & MEM_DECOMMIT) {
+        uintptr_t p0 = (a + kPg - 1u) & ~(kPg - 1u);
+        uintptr_t p1 = (a + (uintptr_t)size) & ~(kPg - 1u);
+        if (p1 > p0) mprotect((void *)p0, (size_t)(p1 - p0), PROT_NONE);
+        return TRUE;
+    }
+    uintptr_t p0 = a & ~(kPg - 1u);
+    size_t sz = size ? (size_t)(((a + (uintptr_t)size + kPg - 1u) & ~(kPg - 1u)) - p0) : kPg;
+    return munmap((void *)p0, sz) == 0 ? TRUE : FALSE;
 }
 
 static inline BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD newProt, DWORD *oldProt) {
     if (oldProt) *oldProt = PAGE_READWRITE;
-    return mprotect(addr, size, _win32_prot_to_posix(newProt)) == 0 ? TRUE : FALSE;
+    if (!addr || size == 0) return TRUE;
+    const uintptr_t kPg = 16384u;
+    int pp = _win32_prot_to_posix(newProt);
+    bool grants_write = (pp & PROT_WRITE) != 0;
+    uintptr_t a = (uintptr_t)addr;
+    uintptr_t p0 = grants_write ? (a & ~(kPg - 1u)) : ((a + kPg - 1u) & ~(kPg - 1u));
+    uintptr_t p1 = grants_write ? ((a + (uintptr_t)size + kPg - 1u) & ~(kPg - 1u)) : ((a + (uintptr_t)size) & ~(kPg - 1u));
+    if (p1 <= p0) return TRUE;
+    return mprotect((void *)p0, (size_t)(p1 - p0), pp) == 0 ? TRUE : FALSE;
 }
 
 static inline SIZE_T VirtualQuery(LPCVOID addr, PMEMORY_BASIC_INFORMATION mbi, SIZE_T len) {
@@ -920,13 +973,16 @@ static inline BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *cv, SRWLOCK *sr
 /* ---- Additional Win32 Process / Module / Timer / File Helpers ---- */
 static inline BOOL TerminateProcess(HANDLE h, UINT exitCode) { (void)h; _exit((int)exitCode); return TRUE; }
 static inline void ExitProcess(UINT exitCode) { _exit((int)exitCode); }
-static inline BOOL DeleteFileA(LPCSTR path) { return (path && unlink(path) == 0) ? TRUE : FALSE; }
+static inline BOOL DeleteFileA(LPCSTR path) {
+    if (!path) return FALSE;
+    char pbuf[2048];
+    _w32_norm_path(path, pbuf, sizeof(pbuf));
+    return unlink(pbuf) == 0 ? TRUE : FALSE;
+}
 static inline BOOL DeleteFileW(LPCWSTR path) {
     if (!path) return FALSE;
-    char pbuf[1024];
-    size_t i = 0;
-    while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] < 128) ? (char)path[i] : '?'; ++i; }
-    pbuf[i] = '\0';
+    char pbuf[2048];
+    _w32_wide_to_norm(path, pbuf, sizeof(pbuf));
     return unlink(pbuf) == 0 ? TRUE : FALSE;
 }
 static inline DWORD MsgWaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms, DWORD mask) {
@@ -943,8 +999,10 @@ static inline LONG_PTR DispatchMessageW(const MSG *msg) { (void)msg; return 0; }
 static inline BOOL GetFileAttributesExA(LPCSTR path, GET_FILEEX_INFO_LEVELS lvl, LPVOID out) {
     (void)lvl;
     if (!path || !out) return FALSE;
+    char pbuf[2048];
+    _w32_norm_path(path, pbuf, sizeof(pbuf));
     struct stat st;
-    if (stat(path, &st) != 0) return FALSE;
+    if (stat(pbuf, &st) != 0) return FALSE;
     WIN32_FILE_ATTRIBUTE_DATA *d = (WIN32_FILE_ATTRIBUTE_DATA *)out;
     memset(d, 0, sizeof(*d));
     d->dwFileAttributes = S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
@@ -954,9 +1012,8 @@ static inline BOOL GetFileAttributesExA(LPCSTR path, GET_FILEEX_INFO_LEVELS lvl,
 }
 static inline BOOL GetFileAttributesExW(LPCWSTR path, GET_FILEEX_INFO_LEVELS lvl, LPVOID out) {
     if (!path) return FALSE;
-    char pbuf[1024];
-    size_t i = 0; while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] < 128) ? (char)path[i] : '?'; ++i; }
-    pbuf[i] = '\0';
+    char pbuf[2048];
+    _w32_wide_to_norm(path, pbuf, sizeof(pbuf));
     return GetFileAttributesExA(pbuf, lvl, out);
 }
 static inline HANDLE OpenProcess(DWORD acc, BOOL inh, DWORD pid) { (void)acc; (void)inh; (void)pid; return GetCurrentProcess(); }
@@ -1008,17 +1065,27 @@ static inline BOOL SetWaitableTimer(HANDLE h, const LARGE_INTEGER *due, LONG per
 }
 static inline DWORD WaitForSingleObject(HANDLE h, DWORD ms) { (void)h; if (ms && ms != INFINITE) Sleep(ms); return WAIT_OBJECT_0; }
 static inline BOOL ReadFile(HANDLE h, LPVOID buf, DWORD n, DWORD *nread, LPOVERLAPPED ov) {
-    (void)ov;
     int fd = (int)(intptr_t)h;
-    ssize_t r = read(fd, buf, (size_t)n);
+    ssize_t r;
+    if (ov) {
+        off_t off = (off_t)(((uint64_t)ov->OffsetHigh << 32) | (uint64_t)ov->Offset);
+        r = pread(fd, buf, (size_t)n, off);
+    } else {
+        r = read(fd, buf, (size_t)n);
+    }
     if (r < 0) return FALSE;
     if (nread) *nread = (DWORD)r;
     return TRUE;
 }
 static inline BOOL WriteFile(HANDLE h, LPCVOID buf, DWORD n, DWORD *nwritten, LPOVERLAPPED ov) {
-    (void)ov;
     int fd = (int)(intptr_t)h;
-    ssize_t w = write(fd, buf, (size_t)n);
+    ssize_t w;
+    if (ov) {
+        off_t off = (off_t)(((uint64_t)ov->OffsetHigh << 32) | (uint64_t)ov->Offset);
+        w = pwrite(fd, buf, (size_t)n, off);
+    } else {
+        w = write(fd, buf, (size_t)n);
+    }
     if (w < 0) return FALSE;
     if (nwritten) *nwritten = (DWORD)w;
     return TRUE;
@@ -1043,18 +1110,23 @@ static inline LSTATUS RegGetValueW(HKEY h, LPCWSTR sub, LPCWSTR val, DWORD fl, D
     return ERROR_FILE_NOT_FOUND;
 }
 static inline DWORD GetFileAttributesA(LPCSTR path) {
+    if (!path) return INVALID_FILE_ATTRIBUTES;
+    char pbuf[2048];
+    _w32_norm_path(path, pbuf, sizeof(pbuf));
     struct stat st;
-    if (!path || stat(path, &st) != 0) return INVALID_FILE_ATTRIBUTES;
+    if (stat(pbuf, &st) != 0) return INVALID_FILE_ATTRIBUTES;
     return S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
 }
 static inline HANDLE CreateFileA(LPCSTR path, DWORD acc, DWORD sh, PVOID sa, DWORD disp, DWORD fl, HANDLE tmpl) {
     (void)sh; (void)sa; (void)fl; (void)tmpl;
     if (!path) return INVALID_HANDLE_VALUE;
+    char pbuf[2048];
+    _w32_norm_path(path, pbuf, sizeof(pbuf));
     int oflags = (acc & GENERIC_WRITE) ? ((acc & GENERIC_READ) ? O_RDWR : O_WRONLY) : O_RDONLY;
     if (disp == CREATE_ALWAYS) oflags |= O_CREAT | O_TRUNC;
     else if (disp == OPEN_ALWAYS) oflags |= O_CREAT;
     else if (disp == CREATE_NEW) oflags |= O_CREAT | O_EXCL;
-    int fd = open(path, oflags, 0644);
+    int fd = open(pbuf, oflags, 0644);
     return (fd < 0) ? INVALID_HANDLE_VALUE : (HANDLE)(intptr_t)fd;
 }
 static inline DWORD GetModuleFileNameW(HMODULE h, LPWSTR buf, DWORD sz) {
@@ -1151,12 +1223,74 @@ typedef enum _FINDEX_SEARCH_OPS {
 
 #define FIND_FIRST_EX_LARGE_FETCH 0x00000002u
 
-static inline HANDLE FindFirstFileExW(LPCWSTR pat, FINDEX_INFO_LEVELS il, LPVOID data, FINDEX_SEARCH_OPS op, LPVOID filt, DWORD fl) {
-    (void)pat; (void)il; (void)data; (void)op; (void)filt; (void)fl;
-    return INVALID_HANDLE_VALUE;
+typedef struct _W32_FIND_HANDLE {
+    DIR *dir;
+    char dir_path[2048];
+} _W32_FIND_HANDLE;
+
+static inline BOOL _w32_fill_find_data(_W32_FIND_HANDLE *fh, LPWIN32_FIND_DATAW data) {
+    if (!fh || !fh->dir || !data) { SetLastError(ERROR_NO_MORE_FILES); return FALSE; }
+    struct dirent *de = readdir(fh->dir);
+    if (!de) { SetLastError(ERROR_NO_MORE_FILES); return FALSE; }
+    memset(data, 0, sizeof(*data));
+    size_t i = 0;
+    while (de->d_name[i] && i + 1 < MAX_PATH) {
+        data->cFileName[i] = (WCHAR)(unsigned char)de->d_name[i];
+        ++i;
+    }
+    data->cFileName[i] = 0;
+    char full[2304];
+    snprintf(full, sizeof(full), "%s/%s", fh->dir_path, de->d_name);
+    struct stat st;
+    if (stat(full, &st) == 0) {
+        data->dwFileAttributes = S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+        data->nFileSizeLow = (DWORD)((uint64_t)st.st_size & 0xFFFFFFFFu);
+        data->nFileSizeHigh = (DWORD)((uint64_t)st.st_size >> 32);
+    } else {
+        data->dwFileAttributes = (de->d_type == DT_DIR) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+    }
+    return TRUE;
 }
-static inline BOOL FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW data) { (void)h; (void)data; return FALSE; }
-static inline BOOL FindClose(HANDLE h) { (void)h; return TRUE; }
+
+static inline HANDLE FindFirstFileExW(LPCWSTR pat, FINDEX_INFO_LEVELS il, LPVOID data, FINDEX_SEARCH_OPS op, LPVOID filt, DWORD fl) {
+    (void)il; (void)op; (void)filt; (void)fl;
+    if (!pat || !data) return INVALID_HANDLE_VALUE;
+    char norm[2048];
+    _w32_wide_to_norm(pat, norm, sizeof(norm));
+    size_t len = strlen(norm);
+    /* Strip trailing wildcard such as /* or /*.* */
+    char *slash = strrchr(norm, '/');
+    if (slash && strchr(slash + 1, '*')) {
+        *slash = '\0';
+        len = strlen(norm);
+    }
+    while (len > 1 && norm[len - 1] == '/') norm[--len] = '\0';
+    DIR *d = opendir(norm[0] ? norm : ".");
+    if (!d) { SetLastError(ERROR_FILE_NOT_FOUND); return INVALID_HANDLE_VALUE; }
+    _W32_FIND_HANDLE *fh = (_W32_FIND_HANDLE *)malloc(sizeof(*fh));
+    if (!fh) { closedir(d); return INVALID_HANDLE_VALUE; }
+    fh->dir = d;
+    strncpy(fh->dir_path, norm[0] ? norm : ".", sizeof(fh->dir_path) - 1);
+    fh->dir_path[sizeof(fh->dir_path) - 1] = '\0';
+    if (!_w32_fill_find_data(fh, (LPWIN32_FIND_DATAW)data)) {
+        closedir(d);
+        free(fh);
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
+    return (HANDLE)fh;
+}
+static inline BOOL FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW data) {
+    if (!h || h == INVALID_HANDLE_VALUE) return FALSE;
+    return _w32_fill_find_data((_W32_FIND_HANDLE *)h, data);
+}
+static inline BOOL FindClose(HANDLE h) {
+    if (!h || h == INVALID_HANDLE_VALUE) return TRUE;
+    _W32_FIND_HANDLE *fh = (_W32_FIND_HANDLE *)h;
+    if (fh->dir) closedir(fh->dir);
+    free(fh);
+    return TRUE;
+}
 static inline int MessageBoxA(HWND h, LPCSTR text, LPCSTR cap, UINT type) {
     (void)h; (void)type;
     if (text) fprintf(stderr, "[%s] %s\n", cap ? cap : "fefw", text);
@@ -1181,10 +1315,8 @@ static inline DWORD GetFullPathNameA(LPCSTR fn, DWORD len, LPSTR buf, LPSTR *fp)
 }
 static inline HANDLE CreateFileW(LPCWSTR path, DWORD acc, DWORD sh, PVOID sa, DWORD disp, DWORD fl, HANDLE tmpl) {
     if (!path) return INVALID_HANDLE_VALUE;
-    char pbuf[1024];
-    size_t i = 0;
-    while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] < 128) ? (char)path[i] : '?'; ++i; }
-    pbuf[i] = '\0';
+    char pbuf[2048];
+    _w32_wide_to_norm(path, pbuf, sizeof(pbuf));
     return CreateFileA(pbuf, acc, sh, sa, disp, fl, tmpl);
 }
 typedef struct _HEAP_SUMMARY {
@@ -1227,17 +1359,20 @@ static inline DWORD GetProcessHeaps(DWORD n, HANDLE *heaps) { (void)n; (void)hea
 static inline BOOL MoveFileExW(LPCWSTR src, LPCWSTR dst, DWORD fl) {
     (void)fl;
     if (!src || !dst) return FALSE;
-    char a[1024], b[1024];
-    size_t i = 0; while (src[i] && i + 1 < sizeof(a)) { a[i] = (char)src[i]; ++i; } a[i] = '\0';
-    size_t j = 0; while (dst[j] && j + 1 < sizeof(b)) { b[j] = (char)dst[j]; ++j; } b[j] = '\0';
+    char a[2048], b[2048];
+    _w32_wide_to_norm(src, a, sizeof(a));
+    _w32_wide_to_norm(dst, b, sizeof(b));
     return rename(a, b) == 0 ? TRUE : FALSE;
 }
 static inline BOOL CopyFileA(LPCSTR src, LPCSTR dst, BOOL failIfExists) {
     if (!src || !dst) return FALSE;
-    if (failIfExists && access(dst, F_OK) == 0) return FALSE;
-    FILE *fi = fopen(src, "rb");
+    char a[2048], b[2048];
+    _w32_norm_path(src, a, sizeof(a));
+    _w32_norm_path(dst, b, sizeof(b));
+    if (failIfExists && access(b, F_OK) == 0) return FALSE;
+    FILE *fi = fopen(a, "rb");
     if (!fi) return FALSE;
-    FILE *fo = fopen(dst, "wb");
+    FILE *fo = fopen(b, "wb");
     if (!fo) { fclose(fi); return FALSE; }
     char buf[8192];
     size_t n;
@@ -1270,7 +1405,17 @@ static inline HANDLE CreateThread(PVOID sa, SIZE_T stackSize, LPTHREAD_START_ROU
     pthread_t pt;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
-    if (stackSize >= 65536) pthread_attr_setstacksize(&attr, stackSize);
+    /*
+     * PS5 pthread_attr_setstacksize eagerly commits Flexible Memory (1 GiB total pool).
+     * Win32 callers pass STACK_SIZE_PARAM_IS_A_RESERVATION (e.g. 64 MiB); cap to 2 MiB
+     * so spawning 40+ guest threads never exhausts PS5 Flexible Memory with ENOMEM.
+     */
+    const SIZE_T kMinStack = 512u * 1024u;
+    const SIZE_T kMaxStack = 2u * 1024u * 1024u;
+    SIZE_T eff = (stackSize == 0) ? kMaxStack : stackSize;
+    if (eff < kMinStack) eff = kMinStack;
+    if (eff > kMaxStack) eff = kMaxStack;
+    pthread_attr_setstacksize(&attr, eff);
     _WIN32_THREAD_TRAMPOLINE *t = (_WIN32_THREAD_TRAMPOLINE *)malloc(sizeof(*t));
     if (!t) { pthread_attr_destroy(&attr); return NULL; }
     t->fn = fn;

@@ -53,11 +53,14 @@ static inline int _wcsicmp(const wchar_t *a, const wchar_t *b) {
 #ifdef __cplusplus
 static inline FILE *_wfopen(const char *path, const wchar_t *mode) {
     if (!path || !mode) return NULL;
-    char mbuf[16];
+    char pbuf[1024], mbuf[16];
+    size_t i = 0;
+    while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] == '\\') ? '/' : path[i]; ++i; }
+    pbuf[i] = '\0';
     size_t j = 0;
     while (mode[j] && j + 1 < sizeof(mbuf)) { mbuf[j] = (mode[j] < 128) ? (char)mode[j] : 'r'; ++j; }
     mbuf[j] = '\0';
-    return fopen(path, mbuf);
+    return fopen(pbuf, mbuf);
 }
 #endif
 static inline int _putenv_s(const char *name, const char *val) {
@@ -73,7 +76,11 @@ static inline FILE *_wfopen(const wchar_t *path, const wchar_t *mode) {
     if (!path || !mode) return NULL;
     char pbuf[1024], mbuf[16];
     size_t i = 0;
-    while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] < 128) ? (char)path[i] : '?'; ++i; }
+    while (path[i] && i + 1 < sizeof(pbuf)) {
+        char c = (path[i] < 128) ? (char)path[i] : '?';
+        pbuf[i] = (c == '\\') ? '/' : c;
+        ++i;
+    }
     pbuf[i] = '\0';
     size_t j = 0;
     while (mode[j] && j + 1 < sizeof(mbuf)) { mbuf[j] = (mode[j] < 128) ? (char)mode[j] : 'r'; ++j; }

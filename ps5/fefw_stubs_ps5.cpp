@@ -34,23 +34,78 @@
 #include <vector>
 
 #ifdef __PROSPERO__
+#include <fcntl.h>
+#include <signal.h>
+#include <ucontext.h>
 #include <unistd.h>
+#include "nxrt/memory.h"
 extern "C" {
 extern int32_t sceKernelUsleep(uint32_t microseconds);
 extern int32_t sceSystemServiceHideSplashScreen(void);
 extern int32_t sceKernelDebugOutText(int32_t channel, const char *text);
 }
+
+static void fefw_ps5_sig_handler(int sig, siginfo_t *si, void *uctx) {
+    uint64_t addr = si ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(si->si_addr)) : 0;
+    /* First try lazy heap demand-commit if fault is in guest heap */
+    if ((sig == SIGSEGV || sig == SIGBUS) && addr && nxrt::mem::heap_lazy_fault(addr)) {
+        return;
+    }
+    uint64_t rip = 0, rsp = 0, rbp = 0;
+    if (uctx) {
+        ucontext_t *uc = reinterpret_cast<ucontext_t *>(uctx);
+        rip = static_cast<uint64_t>(uc->uc_mcontext.mc_rip);
+        rsp = static_cast<uint64_t>(uc->uc_mcontext.mc_rsp);
+        rbp = static_cast<uint64_t>(uc->uc_mcontext.mc_rbp);
+    }
+    char msg[768];
+    int n = std::snprintf(
+        msg, sizeof(msg),
+        "\n[fefw-ps5] FATAL SIGNAL %d addr=0x%llx rip=0x%llx (pie_off=0x%llx) rsp=0x%llx rbp=0x%llx\n",
+        sig,
+        static_cast<unsigned long long>(addr),
+        static_cast<unsigned long long>(rip),
+        static_cast<unsigned long long>(rip >= 0x400000ULL ? (rip - 0x400000ULL) : rip),
+        static_cast<unsigned long long>(rsp),
+        static_cast<unsigned long long>(rbp)
+    );
+    if (rsp >= 0x10000ULL && n > 0 && static_cast<size_t>(n) < sizeof(msg)) {
+        const uint64_t *sp = reinterpret_cast<const uint64_t *>(static_cast<uintptr_t>(rsp));
+        for (int i = 0; i < 8 && static_cast<size_t>(n) + 64 < sizeof(msg); ++i) {
+            uint64_t v = sp[i];
+            uint64_t po = v >= 0x400000ULL ? (v - 0x400000ULL) : v;
+            n += std::snprintf(msg + n, sizeof(msg) - static_cast<size_t>(n),
+                               "  [rsp+%02d] = 0x%llx (pie_off=0x%llx)\n",
+                               i * 8, static_cast<unsigned long long>(v),
+                               static_cast<unsigned long long>(po));
+        }
+    }
+    int fd = open("/mnt/ext1/fefw-ps5/logs/ps5_crash.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        if (n > 0) (void)write(fd, msg, static_cast<size_t>(n));
+        close(fd);
+    }
+    (void)sceKernelDebugOutText(0, msg);
+    _exit(128 + sig);
+}
+
 __attribute__((constructor(101)))
 static void fefw_ps5_early_boot_init(void) {
     (void)sceSystemServiceHideSplashScreen();
     (void)chdir("/mnt/ext1/fefw-ps5");
     setenv("NXRT_INI", "/mnt/ext1/fefw-ps5/ObeliskChamber.ini", 0);
     setenv("NXRT_LOG", "/mnt/ext1/fefw-ps5/logs/fefw_boot.log", 0);
-    setenv("NXRT_FS_EXEFS", "/mnt/ext1/fefw-ps5/game/exefs", 0);
-    setenv("NXRT_FS_ROMFS", "/mnt/ext1/fefw-ps5/game/romfs", 0);
+    struct sigaction sa{};
+    sa.sa_sigaction = fefw_ps5_sig_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
     FILE *fp = std::fopen("/mnt/ext1/fefw-ps5/logs/ps5_early.log", "w");
     if (fp) {
-        std::fputs("[fefw-ps5] early constructor OK, chdir=/mnt/ext1/fefw-ps5, entering main()\n", fp);
+        std::fputs("[fefw-ps5] early constructor OK (sig handlers installed), entering main()\n", fp);
         std::fflush(fp);
         std::fclose(fp);
     }
@@ -60,6 +115,19 @@ static void fefw_ps5_early_boot_init(void) {
 
 /* ---- C / PGO / Win32 / SDL3 / ZSTD-compress symbols ---- */
 extern "C" {
+
+extern FILE *__real_fopen(const char *path, const char *mode);
+FILE *__wrap_fopen(const char *path, const char *mode) {
+    if (!path || !std::strchr(path, '\\')) return __real_fopen(path, mode);
+    char norm[2048];
+    size_t i = 0;
+    while (path[i] && i + 1 < sizeof(norm)) {
+        norm[i] = (path[i] == '\\') ? '/' : path[i];
+        ++i;
+    }
+    norm[i] = '\0';
+    return __real_fopen(norm, mode);
+}
 
 int __llvm_profile_write_file(void) { return 0; }
 int fork(void) { errno = ENOSYS; return -1; }
