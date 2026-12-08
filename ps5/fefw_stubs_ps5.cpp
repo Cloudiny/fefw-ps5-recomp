@@ -1,0 +1,266 @@
+/*
+ * fefw-ps5-recomp — PS5 Stubs & Native Replacements for Excluded PC-Only / Win32-Diag TUs
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "nxrt/cpu_info.h"
+#include "nxrt/diag.h"
+#include "nxrt/gpu_capture.h"
+#include "nxrt/haptic.h"
+#include "nxrt/mod_api.h"
+#include "nxrt/mod_interfaces.h"
+#include "nxrt/mod_panels.h"
+#include "nxrt/platform.h"
+#include "nxrt/services.h"
+#include "nxrt/services_api.h"
+#include "nxrt/symbols.h"
+#include "nxrt/tt.h"
+#include "extras/framegen.h"
+#include "extras/framegen_ffx.h"
+#include "extras/temporal.h"
+#include "extras/win_display.h"
+#include "play/play_selftest.h"
+
+#include <volk.h>
+#include <SDL3/SDL.h>
+#include <zstd.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sched.h>
+#include <string>
+#include <vector>
+
+#ifdef __PROSPERO__
+#include <unistd.h>
+extern "C" {
+extern int32_t sceKernelUsleep(uint32_t microseconds);
+extern int32_t sceSystemServiceHideSplashScreen(void);
+extern int32_t sceKernelDebugOutText(int32_t channel, const char *text);
+}
+__attribute__((constructor(101)))
+static void fefw_ps5_early_boot_init(void) {
+    (void)sceSystemServiceHideSplashScreen();
+    (void)chdir("/mnt/ext1/fefw-ps5");
+    setenv("NXRT_INI", "/mnt/ext1/fefw-ps5/ObeliskChamber.ini", 0);
+    setenv("NXRT_LOG", "/mnt/ext1/fefw-ps5/logs/fefw_boot.log", 0);
+    setenv("NXRT_FS_EXEFS", "/mnt/ext1/fefw-ps5/game/exefs", 0);
+    setenv("NXRT_FS_ROMFS", "/mnt/ext1/fefw-ps5/game/romfs", 0);
+    FILE *fp = std::fopen("/mnt/ext1/fefw-ps5/logs/ps5_early.log", "w");
+    if (fp) {
+        std::fputs("[fefw-ps5] early constructor OK, chdir=/mnt/ext1/fefw-ps5, entering main()\n", fp);
+        std::fflush(fp);
+        std::fclose(fp);
+    }
+    (void)sceKernelDebugOutText(0, "[fefw-ps5] early constructor OK\n");
+}
+#endif
+
+/* ---- C / PGO / Win32 / SDL3 / ZSTD-compress symbols ---- */
+extern "C" {
+
+int __llvm_profile_write_file(void) { return 0; }
+int fork(void) { errno = ENOSYS; return -1; }
+long pathconf(const char *path, int name) { (void)path; (void)name; return 4096; }
+
+void Sleep(uint32_t ms) {
+    if (ms == 0) { sched_yield(); return; }
+#ifdef __PROSPERO__
+    sceKernelUsleep(ms * 1000u);
+#endif
+}
+
+int SwitchToThread(void) { sched_yield(); return 1; }
+
+Uint64 SDLCALL SDL_GetTicksNS(void) { return nxrt::platform::ticks_ns(); }
+const char * SDLCALL SDL_GetError(void) { return ""; }
+void SDLCALL SDL_free(void *mem) { std::free(mem); }
+char * SDLCALL SDL_GetClipboardText(void) { char *p = (char *)std::malloc(1); if (p) p[0] = '\0'; return p; }
+SDL_Keycode SDLCALL SDL_GetKeyFromScancode(SDL_Scancode sc, SDL_Keymod mod, bool key_event) {
+    (void)sc; (void)mod; (void)key_event; return 0;
+}
+SDL_JoystickID SDLCALL SDL_AttachVirtualJoystick(const SDL_VirtualJoystickDesc *desc) { (void)desc; return 0; }
+bool SDLCALL SDL_DetachVirtualJoystick(SDL_JoystickID id) { (void)id; return false; }
+SDL_Joystick * SDLCALL SDL_OpenJoystick(SDL_JoystickID id) { (void)id; return nullptr; }
+void SDLCALL SDL_CloseJoystick(SDL_Joystick *joy) { (void)joy; }
+bool SDLCALL SDL_SetJoystickVirtualAxis(SDL_Joystick *joy, int axis, Sint16 val) { (void)joy; (void)axis; (void)val; return false; }
+bool SDLCALL SDL_SetJoystickVirtualButton(SDL_Joystick *joy, int btn, bool down) { (void)joy; (void)btn; (void)down; return false; }
+bool SDLCALL SDL_SendJoystickVirtualSensorData(SDL_Joystick *joy, SDL_SensorType type, Uint64 ts, const float *data, int n) {
+    (void)joy; (void)type; (void)ts; (void)data; (void)n; return false;
+}
+
+size_t ZSTD_compressBound(size_t srcSize) { return srcSize + (srcSize >> 8) + 512; }
+size_t ZSTD_compress(void *dst, size_t cap, const void *src, size_t srcSize, int level) {
+    (void)dst; (void)cap; (void)src; (void)srcSize; (void)level;
+    return static_cast<size_t>(-1);
+}
+ZSTD_CCtx *ZSTD_createCCtx(void) { return nullptr; }
+size_t ZSTD_freeCCtx(ZSTD_CCtx *cctx) { (void)cctx; return 0; }
+size_t ZSTD_compressCCtx(ZSTD_CCtx *cctx, void *dst, size_t cap, const void *src, size_t srcSize, int level) {
+    (void)cctx; (void)dst; (void)cap; (void)src; (void)srcSize; (void)level;
+    return static_cast<size_t>(-1);
+}
+
+}  // extern "C"
+
+/* ---- nxrt::cpu (PS5 AMD Zen 2) ---- */
+namespace nxrt::cpu {
+static std::string g_game_build = "ps5-dev";
+
+const Static &info() {
+    static Static s = []() {
+        Static st{};
+        st.brand = "AMD Custom Zen 2 (PlayStation 5)";
+        st.vendor = "AuthenticAMD";
+        st.avx2 = true;
+        st.fma = true;
+        st.bmi2 = true;
+        st.sse42 = true;
+        st.popcnt = true;
+        st.cx16 = true;
+        return st;
+    }();
+    return s;
+}
+std::string features_text(const Static &) { return "SSE4.2, AVX, AVX2, FMA3, BMI2, CX16 (PS5 Zen 2)"; }
+std::string summary_line() { return "PS5 AMD Zen 2 (8C/16T)"; }
+std::string power_line() { return "PS5 Unified APU"; }
+Load sample() { return {}; }
+std::vector<ThreadLoad> thread_loads(size_t) { return {}; }
+void set_game_build(const char *b) { g_game_build = b ? b : ""; }
+const char *game_build() { return g_game_build.c_str(); }
+}  // namespace nxrt::cpu
+
+/* ---- nxrt::crash & symbols ---- */
+namespace nxrt {
+void crash_install(const CrashOptions &) {}
+uint32_t crash_exceptions_reported() { return 0; }
+std::string crash_report_path() { return "/mnt/ext1/fefw-ps5/logs/crash.log"; }
+void crash_set_hint(const char *) {}
+
+size_t symbols_load_map(const char *) { return 0; }
+std::string symbols_map_path() { return {}; }
+SymbolInfo symbols_lookup(uint64_t) { return {}; }
+std::string symbols_describe(uint64_t addr) {
+    char b[32];
+    std::snprintf(b, sizeof(b), "0x%llx", static_cast<unsigned long long>(addr));
+    return b;
+}
+}  // namespace nxrt
+
+/* ---- nxrt::kernel::starvation_guard ---- */
+namespace nxrt::kernel {
+void starvation_guard_start() {}
+void starvation_guard_stop() {}
+}  // namespace nxrt::kernel
+
+/* ---- nxrt::extras (PC-only DLSS / Streamline / XeSS / Win32 HDR / FFX DLL) ---- */
+namespace nxrt::extras {
+bool query_display_hdr(void *, DisplayHdrInfo *out) {
+    if (!out) return false;
+    *out = DisplayHdrInfo{};
+    return false;
+}
+PFN_vkGetInstanceProcAddr streamline_preinit() { return nullptr; }
+void streamline_shutdown() {}
+void *streamline_proc(const char *) { return nullptr; }
+void streamline_check_framegen(VkPhysicalDevice) {}
+bool streamline_framegen_available() { return false; }
+bool streamline_framegen_files() { return false; }
+
+bool ffx_fg_wanted() { return false; }
+uint32_t ffx_fg_extra_queues(uint32_t) { return 0; }
+void ffx_fg_install(nxrt::gfx::Device &, uint32_t) {}
+bool ffx_fg_owns_swapchain() { return false; }
+bool ffx_fg_files() { return false; }
+
+bool framegen_requested() { return false; }
+bool framegen_running() { return false; }
+bool framegen_vsync_paused() { return false; }
+uint64_t framegen_take_sleep_ns() { return 0; }
+double framegen_pace(double game_fps, bool, float) { return game_fps; }
+float framegen_shown_ratio() { return 1.0f; }
+void framegen_inputs(void *, VkCommandBuffer, const FramegenInputs &) {}
+void framegen_hudless(VkCommandBuffer, VkImage, VkImageView, VkFormat, VkExtent2D) {}
+void framegen_present_begin(VkCommandBuffer, VkExtent2D, VkExtent2D, const int *, bool, bool) {}
+void framegen_present_end() {}
+void framegen_swapchain_reset() {}
+void framegen_shutdown(void *) {}
+
+bool temporal_dlss_available() { return false; }
+bool temporal_dlss_started() { return false; }
+TemporalBackend *temporal_dlss(void *, bool) { return nullptr; }
+bool temporal_xess_available() { return false; }
+bool temporal_xess_ready() { return false; }
+TemporalBackend *temporal_xess(void *) { return nullptr; }
+void xess_instance_setup(const std::vector<VkExtensionProperties> &, std::vector<const char *> &) {}
+void xess_device_setup(VkInstance, VkPhysicalDevice, const std::vector<VkExtensionProperties> &, std::vector<const char *> &, void **) {}
+void xess_shutdown() {}
+}  // namespace nxrt::extras
+
+/* ---- nxrt::gfx::haptic ---- */
+namespace nxrt::gfx::haptic {
+const char *backend_name(Backend) { return "ps5_dualsense"; }
+void configure(Mode, int, double, bool) {}
+bool legacy_rumble() { return true; }
+void push(uint32_t, int, float, float, float, float) {}
+void shutdown() {}
+Status status() { return {}; }
+bool test_start() { return false; }
+}  // namespace nxrt::gfx::haptic
+
+/* ---- nxrt::gpu_capture ---- */
+namespace nxrt::gpu_capture {
+void preinit() {}
+bool active() { return false; }
+void layer_check(bool) {}
+bool trigger(const std::string &, std::string *) { return false; }
+}  // namespace nxrt::gpu_capture
+
+/* ---- nxrt::play::SelfTest ---- */
+namespace nxrt::play {
+bool SelfTest::parse(const std::string &, std::string *) { return false; }
+void SelfTest::tick(nxrt::gfx::Renderer *, nxrt::FrameLimiter *, SelfTestHost *) {}
+}  // namespace nxrt::play
+
+/* ---- nxrt::services (album + PC DLL mods) ---- */
+namespace nxrt::services {
+std::shared_ptr<nxrt::ipc::Service> make_screenshot_app() { return nullptr; }
+}  // namespace nxrt::services
+
+namespace nxrt::services::modapi {
+bool add_runtime_edit(const char *, bool (*)(const std::string &), void (*)(const NxModFile *, void *), void *) { return false; }
+bool file_edit_wanted(const std::string &) { return false; }
+bool file_edit_run(const std::string &, std::vector<uint8_t> &) { return false; }
+bool has_panels() { return false; }
+void load_dll_mods(uint64_t, uint64_t) {}
+std::string notice() { return {}; }
+std::vector<PanelInfo> panels() { return {}; }
+void set_codec(const ModCodec &) {}
+void set_list_opener(int (*)(Ctx *, uint64_t, const NxModList *)) {}
+void set_panel_visible(bool) {}
+int sites_missing(const std::string &) { return 0; }
+}  // namespace nxrt::services::modapi
+
+/* ---- nxrt::tt (testtools disabled in PS5 production build) ---- */
+namespace nxrt::tt {
+namespace detail {
+std::atomic<uint32_t> svc_every{0};
+void on_svc(Ctx *) {}
+}  // namespace detail
+bool init() { return false; }
+void shutdown() {}
+bool enabled() { return false; }
+bool deterministic() { return false; }
+bool finished() { return false; }
+void end_run(int, const char *, const std::string &) {}
+void rng_fill(void *p, size_t n) { if (p && n) arc4random_buf(p, n); }
+void set_exit_handler(void (*)(int)) {}
+void set_key_sink(bool (*)(const char *, bool)) {}
+void set_mouse_sink(void (*)(double, double)) {}
+void set_screenshot_provider(bool (*)(const char *, void *), void *) {}
+bool virtual_sleep(int64_t) { return false; }
+bool virtual_tick(uint64_t *) { return false; }
+}  // namespace nxrt::tt

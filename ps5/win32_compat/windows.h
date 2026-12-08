@@ -129,15 +129,43 @@ typedef uint64_t KAFFINITY;
 #define ERROR_NOT_ENOUGH_MEMORY 8u
 #define ERROR_NO_MORE_FILES     18u
 #define ERROR_SHARING_VIOLATION 32u
+#define ERROR_LOCK_VIOLATION    33u
 #define ERROR_HANDLE_EOF        38u
+#ifndef HIWORD
+#define HIWORD(l) ((WORD)(((DWORD_PTR)(l) >> 16) & 0xFFFFu))
+#endif
+#ifndef LOWORD
+#define LOWORD(l) ((WORD)((DWORD_PTR)(l) & 0xFFFFu))
+#endif
 #define ERROR_FILE_EXISTS       80u
 #define ERROR_INVALID_PARAMETER 87u
 #define ERROR_INSUFFICIENT_BUFFER 122u
 #define ERROR_ALREADY_EXISTS    183u
+#define ERROR_NO_MORE_ITEMS     259u
 #define ERROR_COMMITMENT_MINIMUM 1454u
 #define ERROR_COMMITMENT_LIMIT  1455u
 #define ERROR_TIMEOUT           1460u
 #define CREATE_SUSPENDED        0x00000004u
+#define STD_INPUT_HANDLE        ((DWORD)-10)
+#define STD_OUTPUT_HANDLE       ((DWORD)-11)
+#define STD_ERROR_HANDLE        ((DWORD)-12)
+#define THREAD_SET_INFORMATION  0x0020u
+#define THREAD_PRIORITY_ERROR_RETURN 0x7FFFFFFF
+#define UNW_FLAG_NHANDLER       0x0u
+#define EXCEPTION_SINGLE_STEP   0x80000004u
+#define EXCEPTION_BREAKPOINT    0x80000003u
+#define SUBLANG_ENGLISH_CAN     0x04u
+#define SUBLANG_ENGLISH_AUS     0x03u
+#define SUBLANG_SPANISH_MODERN  0x03u
+#define SUBLANG_SPANISH         0x01u
+#define SUBLANG_FRENCH          0x01u
+#define SUBLANG_GERMAN          0x01u
+#define SUBLANG_ITALIAN         0x01u
+#define SUBLANG_DUTCH           0x01u
+#define SUBLANG_PORTUGUESE      0x02u
+#define SUBLANG_RUSSIAN         0x01u
+#define SUBLANG_KOREAN          0x01u
+#define SUBLANG_JAPANESE_JAPAN  0x01u
 
 #define CP_UTF8 65001u
 #define CP_ACP  0u
@@ -146,9 +174,44 @@ typedef uint64_t KAFFINITY;
 
 #define PRIMARYLANGID(lgid) ((WORD)((lgid) & 0x3FFu))
 #define SUBLANGID(lgid)     ((WORD)((lgid) >> 10))
+#define LANG_JAPANESE   0x11u
+#define LANG_ENGLISH    0x09u
+#define LANG_FRENCH     0x0Cu
+#define LANG_GERMAN     0x07u
+#define LANG_ITALIAN    0x10u
+#define LANG_SPANISH    0x0Au
+#define LANG_CHINESE    0x04u
+#define LANG_KOREAN     0x12u
+#define LANG_DUTCH      0x13u
+#define LANG_PORTUGUESE 0x16u
+#define LANG_RUSSIAN    0x19u
+#define SUBLANG_ENGLISH_US 0x01u
+#define SUBLANG_ENGLISH_UK 0x02u
+#define SUBLANG_SPANISH_MEXICAN 0x02u
+#define SUBLANG_CHINESE_SIMPLIFIED 0x02u
+#define SUBLANG_CHINESE_TRADITIONAL 0x01u
+#define SUBLANG_CHINESE_HONGKONG 0x03u
+#define SUBLANG_CHINESE_MACAU    0x05u
+#define SUBLANG_FRENCH_CANADIAN 0x03u
+#define SUBLANG_PORTUGUESE_BRAZILIAN 0x01u
+#define FILE_ATTRIBUTE_REPARSE_POINT 0x00000400u
+#define LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR 0x00000100u
+#define LOAD_LIBRARY_SEARCH_DEFAULT_DIRS 0x00001000u
+#define LOAD_LIBRARY_SEARCH_SYSTEM32     0x00000800u
+#define GR_GDIOBJECTS   0u
+#define GR_USEROBJECTS  1u
+#define MB_OK           0x00000000u
+#define MB_ICONERROR    0x00000010u
+#define IMAGE_DOS_SIGNATURE 0x5A4Du
+#define IMAGE_NT_SIGNATURE  0x00004550u
 #define HIGH_PRIORITY_CLASS 0x00000080u
 #define ABOVE_NORMAL_PRIORITY_CLASS 0x00008000u
 #define NORMAL_PRIORITY_CLASS 0x00000020u
+#define TIME_ZONE_ID_UNKNOWN  0u
+#define TIME_ZONE_ID_STANDARD 1u
+#define TIME_ZONE_ID_DAYLIGHT 2u
+#define TIME_ZONE_ID_INVALID  0xFFFFFFFFu
+#define STACK_SIZE_PARAM_IS_A_RESERVATION 0x00010000u
 
 #define GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS        0x00000004u
 #define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT  0x00000002u
@@ -203,6 +266,8 @@ typedef uint64_t KAFFINITY;
 #define THREAD_PRIORITY_ABOVE_NORMAL  1
 #define THREAD_PRIORITY_HIGHEST       2
 #define THREAD_PRIORITY_TIME_CRITICAL 15
+#define THREAD_MODE_BACKGROUND_BEGIN  0x00010000
+#define THREAD_MODE_BACKGROUND_END    0x00020000
 
 #define PROCESS_QUERY_INFORMATION         0x0400u
 #define PROCESS_QUERY_LIMITED_INFORMATION 0x1000u
@@ -210,6 +275,9 @@ typedef uint64_t KAFFINITY;
 #define THREAD_SUSPEND_RESUME             0x0002u
 #define THREAD_GET_CONTEXT                0x0008u
 #define THREAD_QUERY_INFORMATION          0x0040u
+#define THREAD_QUERY_LIMITED_INFORMATION  0x0800u
+#define IO_REPARSE_TAG_SYMLINK            0xA000000Cu
+#define IO_REPARSE_TAG_MOUNT_POINT        0xA0000003u
 #define CONTEXT_CONTROL                   0x00100001u
 #define CONTEXT_INTEGER                   0x00100002u
 #define CONTEXT_FULL                      0x0010000Bu
@@ -221,6 +289,9 @@ typedef uint64_t KAFFINITY;
 /* File flags */
 #define GENERIC_READ          0x80000000u
 #define GENERIC_WRITE         0x40000000u
+#define SYNCHRONIZE           0x00100000u
+#define QS_SENDMESSAGE        0x0040u
+#define QS_ALLINPUT           0x04FFu
 #define FILE_SHARE_READ       0x00000001u
 #define FILE_SHARE_WRITE      0x00000002u
 #define FILE_SHARE_DELETE     0x00000004u
@@ -231,11 +302,15 @@ typedef uint64_t KAFFINITY;
 #define TRUNCATE_EXISTING     5u
 #define FILE_ATTRIBUTE_DIRECTORY 0x00000010u
 #define FILE_ATTRIBUTE_NORMAL    0x00000080u
-#define FILE_FLAG_OVERLAPPED     0x40000000u
+#define FILE_FLAG_OVERLAPPED        0x40000000u
+#define FILE_FLAG_SEQUENTIAL_SCAN   0x08000000u
+#define FILE_FLAG_RANDOM_ACCESS     0x10000000u
+#define FILE_FLAG_WRITE_THROUGH     0x80000000u
 #define FILE_BEGIN            0u
 #define FILE_CURRENT          1u
 #define FILE_END              2u
 #define MOVEFILE_REPLACE_EXISTING 0x1u
+#define MOVEFILE_WRITE_THROUGH    0x8u
 
 typedef union _LARGE_INTEGER {
     struct {
@@ -252,6 +327,66 @@ typedef union _ULARGE_INTEGER {
     };
     ULONGLONG QuadPart;
 } ULARGE_INTEGER;
+
+typedef struct _GUID {
+    DWORD Data1;
+    WORD Data2;
+    WORD Data3;
+    BYTE Data4[8];
+} GUID;
+
+typedef struct _OSVERSIONINFOW {
+    DWORD dwOSVersionInfoSize;
+    DWORD dwMajorVersion;
+    DWORD dwMinorVersion;
+    DWORD dwBuildNumber;
+    DWORD dwPlatformId;
+    WCHAR szCSDVersion[128];
+} OSVERSIONINFOW, *LPOSVERSIONINFOW;
+
+typedef struct _IMAGE_DOS_HEADER {
+    WORD e_magic;
+    WORD e_cblp;
+    WORD e_cp;
+    WORD e_crlc;
+    WORD e_cparhdr;
+    WORD e_minalloc;
+    WORD e_maxalloc;
+    WORD e_ss;
+    WORD e_sp;
+    WORD e_csum;
+    WORD e_ip;
+    WORD e_cs;
+    WORD e_lfarlc;
+    WORD e_ovno;
+    WORD e_res[4];
+    WORD e_oemid;
+    WORD e_oeminfo;
+    WORD e_res2[10];
+    LONG e_lfanew;
+} IMAGE_DOS_HEADER, *PIMAGE_DOS_HEADER;
+
+typedef struct _IMAGE_FILE_HEADER {
+    WORD Machine, NumberOfSections;
+    DWORD TimeDateStamp, PointerToSymbolTable, NumberOfSymbols;
+    WORD SizeOfOptionalHeader, Characteristics;
+} IMAGE_FILE_HEADER;
+
+typedef struct _IMAGE_OPTIONAL_HEADER64 {
+    WORD Magic;
+    BYTE MajorLinkerVersion, MinorLinkerVersion;
+    DWORD SizeOfCode, SizeOfInitializedData, SizeOfUninitializedData, AddressOfEntryPoint, BaseOfCode;
+    ULONGLONG ImageBase;
+    DWORD SectionAlignment, FileAlignment;
+    WORD MajorOSVersion, MinorOSVersion, MajorImageVersion, MinorImageVersion, MajorSubsysVersion, MinorSubsysVersion;
+    DWORD Win32VersionValue, SizeOfImage, SizeOfHeaders, CheckSum;
+} IMAGE_OPTIONAL_HEADER64;
+
+typedef struct _IMAGE_NT_HEADERS64 {
+    DWORD Signature;
+    IMAGE_FILE_HEADER FileHeader;
+    IMAGE_OPTIONAL_HEADER64 OptionalHeader;
+} IMAGE_NT_HEADERS64, IMAGE_NT_HEADERS, *PIMAGE_NT_HEADERS;
 
 typedef struct _FILETIME {
     DWORD dwLowDateTime;
@@ -396,6 +531,33 @@ typedef struct _OVERLAPPED {
     };
     HANDLE hEvent;
 } OVERLAPPED, *LPOVERLAPPED;
+
+typedef struct _WIN32_FILE_ATTRIBUTE_DATA {
+    DWORD dwFileAttributes;
+    FILETIME ftCreationTime;
+    FILETIME ftLastAccessTime;
+    FILETIME ftLastWriteTime;
+    DWORD nFileSizeHigh;
+    DWORD nFileSizeLow;
+} WIN32_FILE_ATTRIBUTE_DATA, *LPWIN32_FILE_ATTRIBUTE_DATA;
+
+typedef enum _GET_FILEEX_INFO_LEVELS {
+    GetFileExInfoStandard = 0,
+    GetFileExMaxInfoLevel = 1
+} GET_FILEEX_INFO_LEVELS;
+
+typedef struct tagMSG {
+    HWND hwnd;
+    UINT message;
+    ULONG_PTR wParam;
+    LONG_PTR lParam;
+    DWORD time;
+    LONG pt_x, pt_y;
+} MSG, *LPMSG;
+
+#define PM_NOREMOVE       0x0000u
+#define PM_REMOVE         0x0001u
+#define PM_QS_SENDMESSAGE (QS_SENDMESSAGE << 16)
 
 typedef struct _WIN32_FIND_DATAW {
     DWORD dwFileAttributes;
@@ -547,6 +709,36 @@ static inline BOOL GetProcessAffinityMask(HANDLE h, DWORD_PTR *pm, DWORD_PTR *sm
     return TRUE;
 }
 static inline BOOL SetPriorityClass(HANDLE h, DWORD cls) { (void)h; (void)cls; return TRUE; }
+static inline DWORD GetPriorityClass(HANDLE h) { (void)h; return NORMAL_PRIORITY_CLASS; }
+static inline DWORD GetFileAttributesW(LPCWSTR path) {
+    if (!path) return INVALID_FILE_ATTRIBUTES;
+    char pbuf[1024];
+    size_t i = 0;
+    while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] < 128) ? (char)path[i] : '?'; ++i; }
+    pbuf[i] = '\0';
+    struct stat st;
+    if (stat(pbuf, &st) != 0) return INVALID_FILE_ATTRIBUTES;
+    return S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+}
+static inline BOOL SetWaitableTimerEx(HANDLE h, const LARGE_INTEGER *due, LONG period, PVOID comp, PVOID arg, PVOID wake, ULONG tol) {
+    (void)h; (void)due; (void)period; (void)comp; (void)arg; (void)wake; (void)tol;
+    return FALSE;
+}
+static inline BOOL WaitOnAddress(volatile void *addr, void *cmp, SIZE_T sz, DWORD ms) {
+    uint64_t deadline = (ms == INFINITE) ? UINT64_MAX : (GetTickCount64() + ms);
+    for (;;) {
+        bool same = false;
+        if (sz == 4) same = (__atomic_load_n((volatile uint32_t *)addr, __ATOMIC_ACQUIRE) == *(const uint32_t *)cmp);
+        else if (sz == 8) same = (__atomic_load_n((volatile uint64_t *)addr, __ATOMIC_ACQUIRE) == *(const uint64_t *)cmp);
+        else if (sz == 1) same = (__atomic_load_n((volatile uint8_t *)addr, __ATOMIC_ACQUIRE) == *(const uint8_t *)cmp);
+        else if (sz == 2) same = (__atomic_load_n((volatile uint16_t *)addr, __ATOMIC_ACQUIRE) == *(const uint16_t *)cmp);
+        if (!same) return TRUE;
+        if (GetTickCount64() >= deadline) { errno = ERROR_TIMEOUT; return FALSE; }
+        sched_yield();
+    }
+}
+static inline void WakeByAddressSingle(PVOID addr) { (void)addr; }
+static inline void WakeByAddressAll(PVOID addr) { (void)addr; }
 static inline HANDLE OpenThread(DWORD acc, BOOL inh, DWORD tid) { (void)acc; (void)inh; (void)tid; return NULL; }
 static inline DWORD SuspendThread(HANDLE h) { (void)h; return 0; }
 static inline DWORD ResumeThread(HANDLE h) { (void)h; return 0; }
@@ -729,6 +921,45 @@ static inline BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *cv, SRWLOCK *sr
 static inline BOOL TerminateProcess(HANDLE h, UINT exitCode) { (void)h; _exit((int)exitCode); return TRUE; }
 static inline void ExitProcess(UINT exitCode) { _exit((int)exitCode); }
 static inline BOOL DeleteFileA(LPCSTR path) { return (path && unlink(path) == 0) ? TRUE : FALSE; }
+static inline BOOL DeleteFileW(LPCWSTR path) {
+    if (!path) return FALSE;
+    char pbuf[1024];
+    size_t i = 0;
+    while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] < 128) ? (char)path[i] : '?'; ++i; }
+    pbuf[i] = '\0';
+    return unlink(pbuf) == 0 ? TRUE : FALSE;
+}
+static inline DWORD MsgWaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms, DWORD mask) {
+    (void)n; (void)hs; (void)all; (void)mask;
+    if (ms && ms != INFINITE) Sleep(ms);
+    return WAIT_TIMEOUT;
+}
+static inline DWORD GetQueueStatus(UINT flags) { (void)flags; return 0; }
+static inline BOOL PeekMessageW(LPMSG msg, HWND h, UINT min, UINT max, UINT rem) {
+    (void)msg; (void)h; (void)min; (void)max; (void)rem; return FALSE;
+}
+static inline BOOL TranslateMessage(const MSG *msg) { (void)msg; return FALSE; }
+static inline LONG_PTR DispatchMessageW(const MSG *msg) { (void)msg; return 0; }
+static inline BOOL GetFileAttributesExA(LPCSTR path, GET_FILEEX_INFO_LEVELS lvl, LPVOID out) {
+    (void)lvl;
+    if (!path || !out) return FALSE;
+    struct stat st;
+    if (stat(path, &st) != 0) return FALSE;
+    WIN32_FILE_ATTRIBUTE_DATA *d = (WIN32_FILE_ATTRIBUTE_DATA *)out;
+    memset(d, 0, sizeof(*d));
+    d->dwFileAttributes = S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+    d->nFileSizeLow = (DWORD)((uint64_t)st.st_size & 0xFFFFFFFFu);
+    d->nFileSizeHigh = (DWORD)((uint64_t)st.st_size >> 32);
+    return TRUE;
+}
+static inline BOOL GetFileAttributesExW(LPCWSTR path, GET_FILEEX_INFO_LEVELS lvl, LPVOID out) {
+    if (!path) return FALSE;
+    char pbuf[1024];
+    size_t i = 0; while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] < 128) ? (char)path[i] : '?'; ++i; }
+    pbuf[i] = '\0';
+    return GetFileAttributesExA(pbuf, lvl, out);
+}
+static inline HANDLE OpenProcess(DWORD acc, BOOL inh, DWORD pid) { (void)acc; (void)inh; (void)pid; return GetCurrentProcess(); }
 typedef struct _TIME_ZONE_INFORMATION {
     LONG Bias;
     WCHAR StandardName[32];
@@ -836,6 +1067,220 @@ static inline DWORD GetModuleFileNameW(HMODULE h, LPWSTR buf, DWORD sz) {
     buf[n] = 0;
     return (DWORD)n;
 }
+static inline int GetThreadPriority(HANDLE h) { (void)h; return THREAD_PRIORITY_NORMAL; }
+static inline HMODULE LoadLibraryA(LPCSTR name) { (void)name; return NULL; }
+static inline HMODULE LoadLibraryW(LPCWSTR name) { (void)name; return NULL; }
+static inline HMODULE LoadLibraryExW(LPCWSTR name, HANDLE h, DWORD fl) { (void)name; (void)h; (void)fl; return NULL; }
+static inline DWORD GetPrivateProfileStringA(LPCSTR app, LPCSTR key, LPCSTR def, LPSTR out, DWORD sz, LPCSTR fn) {
+    (void)app; (void)key; (void)fn;
+    if (!out || sz == 0) return 0;
+    const char *s = def ? def : "";
+    size_t n = strlen(s);
+    if (n >= sz) n = sz - 1;
+    memcpy(out, s, n);
+    out[n] = '\0';
+    return (DWORD)n;
+}
+static inline BOOL FreeLibrary(HMODULE h) { (void)h; return TRUE; }
+static inline BOOL GetProcessHandleCount(HANDLE h, DWORD *cnt) { (void)h; if (cnt) *cnt = 32; return TRUE; }
+static inline PVOID RtlPcToFileHeader(PVOID pc, PVOID *base) { (void)pc; if (base) *base = NULL; return NULL; }
+static inline PRUNTIME_FUNCTION RtlLookupFunctionEntry(DWORD64 pc, DWORD64 *base, PVOID hist) {
+    (void)pc; (void)hist; if (base) *base = 0; return NULL;
+}
+static inline BOOL GetThreadIdealProcessorEx(HANDLE h, PPROCESSOR_NUMBER pn) {
+    (void)h; if (pn) { pn->Group = 0; pn->Number = 0; pn->Reserved = 0; } return TRUE;
+}
+static inline BOOL SetThreadIdealProcessorEx(HANDLE h, PPROCESSOR_NUMBER pn, PPROCESSOR_NUMBER prev) {
+    (void)h; (void)pn; if (prev) { prev->Group = 0; prev->Number = 0; prev->Reserved = 0; } return TRUE;
+}
+static inline void GetCurrentProcessorNumberEx(PPROCESSOR_NUMBER pn) {
+    if (pn) { pn->Group = 0; pn->Number = 0; pn->Reserved = 0; }
+}
+static inline BOOL FlushFileBuffers(HANDLE h) {
+    int fd = (int)(intptr_t)h;
+    return (fd >= 0 && fsync(fd) == 0) ? TRUE : FALSE;
+}
+static inline BOOL SetFilePointerEx(HANDLE h, LARGE_INTEGER dist, LARGE_INTEGER *newPos, DWORD method) {
+    int fd = (int)(intptr_t)h;
+    int whence = (method == FILE_CURRENT) ? SEEK_CUR : (method == FILE_END ? SEEK_END : SEEK_SET);
+    off_t r = lseek(fd, (off_t)dist.QuadPart, whence);
+    if (r == (off_t)-1) return FALSE;
+    if (newPos) newPos->QuadPart = (LONGLONG)r;
+    return TRUE;
+}
+static inline BOOL GetFileSizeEx(HANDLE h, LARGE_INTEGER *sz) {
+    int fd = (int)(intptr_t)h;
+    struct stat st;
+    if (fstat(fd, &st) != 0) return FALSE;
+    if (sz) sz->QuadPart = (LONGLONG)st.st_size;
+    return TRUE;
+}
+static inline HANDLE GetStdHandle(DWORD id) {
+    if (id == STD_OUTPUT_HANDLE) return (HANDLE)(intptr_t)1;
+    if (id == STD_ERROR_HANDLE) return (HANDLE)(intptr_t)2;
+    return (HANDLE)(intptr_t)0;
+}
+static inline BOOL GetProcessTimes(HANDLE h, FILETIME *ct, FILETIME *et, FILETIME *kt, FILETIME *ut) {
+    return GetThreadTimes(h, ct, et, kt, ut);
+}
+static inline BOOL GetSystemTimes(FILETIME *idle, FILETIME *kern, FILETIME *user) {
+    if (idle) memset(idle, 0, sizeof(*idle));
+    if (kern) memset(kern, 0, sizeof(*kern));
+    if (user) memset(user, 0, sizeof(*user));
+    return TRUE;
+}
+static inline BOOL SetThreadPriorityBoost(HANDLE h, BOOL disable) { (void)h; (void)disable; return TRUE; }
+static inline void ExitThread(DWORD code) {
+    /* Golden Rule §17.5: park detached threads instead of pthread_exit to avoid -femulated-tls mspace_free faults. */
+    (void)code;
+    for (;;) Sleep(60000);
+}
+
+typedef enum _FINDEX_INFO_LEVELS {
+    FindExInfoStandard = 0,
+    FindExInfoBasic = 1,
+    FindExInfoMaxInfoLevel = 2
+} FINDEX_INFO_LEVELS;
+
+typedef enum _FINDEX_SEARCH_OPS {
+    FindExSearchNameMatch = 0,
+    FindExSearchLimitToDirectories = 1,
+    FindExSearchLimitToDevices = 2,
+    FindExSearchMaxSearchOp = 3
+} FINDEX_SEARCH_OPS;
+
+#define FIND_FIRST_EX_LARGE_FETCH 0x00000002u
+
+static inline HANDLE FindFirstFileExW(LPCWSTR pat, FINDEX_INFO_LEVELS il, LPVOID data, FINDEX_SEARCH_OPS op, LPVOID filt, DWORD fl) {
+    (void)pat; (void)il; (void)data; (void)op; (void)filt; (void)fl;
+    return INVALID_HANDLE_VALUE;
+}
+static inline BOOL FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW data) { (void)h; (void)data; return FALSE; }
+static inline BOOL FindClose(HANDLE h) { (void)h; return TRUE; }
+static inline int MessageBoxA(HWND h, LPCSTR text, LPCSTR cap, UINT type) {
+    (void)h; (void)type;
+    if (text) fprintf(stderr, "[%s] %s\n", cap ? cap : "fefw", text);
+    return 1;
+}
+static inline int MessageBoxW(HWND h, LPCWSTR text, LPCWSTR cap, UINT type) {
+    (void)h; (void)text; (void)cap; (void)type;
+    return 1;
+}
+static inline DWORD GetEnvironmentVariableW(LPCWSTR name, LPWSTR buf, DWORD sz) {
+    (void)name; (void)buf; (void)sz;
+    return 0;
+}
+static inline LPCSTR GetCommandLineA(void) { return "eboot.bin"; }
+static inline DWORD GetFullPathNameA(LPCSTR fn, DWORD len, LPSTR buf, LPSTR *fp) {
+    if (fp) *fp = NULL;
+    if (!fn) return 0;
+    size_t n = strlen(fn);
+    if (!buf || len <= n) return (DWORD)(n + 1);
+    memcpy(buf, fn, n + 1);
+    return (DWORD)n;
+}
+static inline HANDLE CreateFileW(LPCWSTR path, DWORD acc, DWORD sh, PVOID sa, DWORD disp, DWORD fl, HANDLE tmpl) {
+    if (!path) return INVALID_HANDLE_VALUE;
+    char pbuf[1024];
+    size_t i = 0;
+    while (path[i] && i + 1 < sizeof(pbuf)) { pbuf[i] = (path[i] < 128) ? (char)path[i] : '?'; ++i; }
+    pbuf[i] = '\0';
+    return CreateFileA(pbuf, acc, sh, sa, disp, fl, tmpl);
+}
+typedef struct _HEAP_SUMMARY {
+    DWORD cb;
+    SIZE_T cbAllocated;
+    SIZE_T cbCommitted;
+    SIZE_T cbReserved;
+    SIZE_T cbMaxReserve;
+} HEAP_SUMMARY, *LPHEAP_SUMMARY;
+static inline BOOL HeapSummary(HANDLE h, DWORD fl, LPHEAP_SUMMARY hs) {
+    (void)h; (void)fl;
+    if (hs) memset(hs, 0, sizeof(*hs));
+    return FALSE;
+}
+static inline BOOL IsEqualGUID(const GUID *a, const GUID *b) { return a && b && memcmp(a, b, sizeof(GUID)) == 0; }
+static inline HANDLE CreateEventA(PVOID sa, BOOL manual, BOOL init, LPCSTR name) { (void)sa; (void)manual; (void)init; (void)name; return (HANDLE)(uintptr_t)1; }
+static inline HANDLE CreateEventW(PVOID sa, BOOL manual, BOOL init, LPCWSTR name) { (void)sa; (void)manual; (void)init; (void)name; return (HANDLE)(uintptr_t)1; }
+static inline BOOL SetEvent(HANDLE h) { (void)h; return TRUE; }
+static inline BOOL ResetEvent(HANDLE h) { (void)h; return TRUE; }
+static inline DWORD GetGuiResources(HANDLE h, DWORD flags) { (void)h; (void)flags; return 0; }
+static inline DWORD GetCurrentDirectoryA(DWORD len, LPSTR buf) {
+    const char *d = "/mnt/ext1/fefw-ps5";
+    size_t n = strlen(d);
+    if (!buf || len <= n) return (DWORD)(n + 1);
+    memcpy(buf, d, n + 1);
+    return (DWORD)n;
+}
+static inline DWORD GetCurrentDirectoryW(DWORD len, LPWSTR buf) {
+    const char *d = "/mnt/ext1/fefw-ps5";
+    size_t n = strlen(d);
+    if (!buf || len <= n) return (DWORD)(n + 1);
+    for (size_t i = 0; i <= n; ++i) buf[i] = (WCHAR)(unsigned char)d[i];
+    return (DWORD)n;
+}
+static inline PVOID RtlVirtualUnwind(DWORD ht, DWORD64 ib, DWORD64 pc, PRUNTIME_FUNCTION rf, PCONTEXT ctx, PVOID *hd, DWORD64 *ef, PVOID kn) {
+    (void)ht; (void)ib; (void)pc; (void)rf; (void)ctx; (void)hd; (void)ef; (void)kn;
+    return NULL;
+}
+static inline DWORD GetProcessHeaps(DWORD n, HANDLE *heaps) { (void)n; (void)heaps; return 0; }
+static inline BOOL MoveFileExW(LPCWSTR src, LPCWSTR dst, DWORD fl) {
+    (void)fl;
+    if (!src || !dst) return FALSE;
+    char a[1024], b[1024];
+    size_t i = 0; while (src[i] && i + 1 < sizeof(a)) { a[i] = (char)src[i]; ++i; } a[i] = '\0';
+    size_t j = 0; while (dst[j] && j + 1 < sizeof(b)) { b[j] = (char)dst[j]; ++j; } b[j] = '\0';
+    return rename(a, b) == 0 ? TRUE : FALSE;
+}
+static inline BOOL CopyFileA(LPCSTR src, LPCSTR dst, BOOL failIfExists) {
+    if (!src || !dst) return FALSE;
+    if (failIfExists && access(dst, F_OK) == 0) return FALSE;
+    FILE *fi = fopen(src, "rb");
+    if (!fi) return FALSE;
+    FILE *fo = fopen(dst, "wb");
+    if (!fo) { fclose(fi); return FALSE; }
+    char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), fi)) > 0) fwrite(buf, 1, n, fo);
+    fclose(fi);
+    fclose(fo);
+    return TRUE;
+}
+static inline BOOL SetEndOfFile(HANDLE h) {
+    int fd = (int)(intptr_t)h;
+    off_t cur = lseek(fd, 0, SEEK_CUR);
+    return (cur != (off_t)-1 && ftruncate(fd, cur) == 0) ? TRUE : FALSE;
+}
+
+/* Real pthread-backed CreateThread for guest threads on PS5 */
+typedef struct _WIN32_THREAD_TRAMPOLINE {
+    LPTHREAD_START_ROUTINE fn;
+    LPVOID arg;
+} _WIN32_THREAD_TRAMPOLINE;
+
+static inline void *_win32_thread_start(void *raw) {
+    _WIN32_THREAD_TRAMPOLINE t = *(_WIN32_THREAD_TRAMPOLINE *)raw;
+    free(raw);
+    if (t.fn) (void)t.fn(t.arg);
+    return NULL;
+}
+
+static inline HANDLE CreateThread(PVOID sa, SIZE_T stackSize, LPTHREAD_START_ROUTINE fn, LPVOID arg, DWORD flags, DWORD *tid) {
+    (void)sa; (void)flags;
+    pthread_t pt;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    if (stackSize >= 65536) pthread_attr_setstacksize(&attr, stackSize);
+    _WIN32_THREAD_TRAMPOLINE *t = (_WIN32_THREAD_TRAMPOLINE *)malloc(sizeof(*t));
+    if (!t) { pthread_attr_destroy(&attr); return NULL; }
+    t->fn = fn;
+    t->arg = arg;
+    int rc = pthread_create(&pt, &attr, _win32_thread_start, t);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) { free(t); return NULL; }
+    if (tid) *tid = (DWORD)(uintptr_t)pt;
+    return (HANDLE)(uintptr_t)pt;
+}
 
 /* ---- UTF-16 <-> UTF-8 helpers (PS5 wchar_t is 2 bytes UTF-16LE!) ---- */
 static inline int WideCharToMultiByte(UINT cp, DWORD fl, LPCWSTR src, int srclen, LPSTR dst, int dstlen, LPCSTR dc, BOOL *ud) {
@@ -896,6 +1341,22 @@ static inline LONGLONG InterlockedIncrement64(volatile LONGLONG *a) { return __a
 static inline LONGLONG InterlockedExchangeAdd64(volatile LONGLONG *a, LONGLONG v) { return __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
 
 #ifdef __cplusplus
+}
+static inline HANDLE CreateFileW(const char *path, DWORD acc, DWORD sh, PVOID sa, DWORD disp, DWORD fl, HANDLE tmpl) {
+    return CreateFileA(path, acc, sh, sa, disp, fl, tmpl);
+}
+static inline DWORD GetFileAttributesW(const char *path) {
+    return GetFileAttributesA(path);
+}
+static inline BOOL DeleteFileW(const char *path) {
+    return DeleteFileA(path);
+}
+static inline BOOL GetFileAttributesExW(const char *path, GET_FILEEX_INFO_LEVELS lvl, LPVOID out) {
+    return GetFileAttributesExA(path, lvl, out);
+}
+static inline BOOL MoveFileExW(const char *src, const char *dst, DWORD fl) {
+    (void)fl;
+    return (src && dst && rename(src, dst) == 0) ? TRUE : FALSE;
 }
 #endif
 

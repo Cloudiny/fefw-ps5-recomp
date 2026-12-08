@@ -22,6 +22,47 @@
 #ifndef _strtoi64
 #define _strtoi64 strtoll
 #endif
+#ifndef _fseeki64
+#define _fseeki64 fseeko
+#endif
+#ifndef _ftelli64
+#define _ftelli64 ftello
+#endif
+#ifndef __try
+#define __try if (1)
+#endif
+#ifndef __except
+#define __except(x) else if (0)
+#endif
+#ifndef __stdcall
+#define __stdcall
+#endif
+#ifndef __cdecl
+#define __cdecl
+#endif
+static inline int _wcsicmp(const wchar_t *a, const wchar_t *b) {
+    if (!a || !b) return (a == b) ? 0 : (a ? 1 : -1);
+    while (*a && *b) {
+        wchar_t ca = (*a >= L'A' && *a <= L'Z') ? (*a + 32) : *a;
+        wchar_t cb = (*b >= L'A' && *b <= L'Z') ? (*b + 32) : *b;
+        if (ca != cb) return (int)ca - (int)cb;
+        ++a; ++b;
+    }
+    return (int)*a - (int)*b;
+}
+#ifdef __cplusplus
+static inline FILE *_wfopen(const char *path, const wchar_t *mode) {
+    if (!path || !mode) return NULL;
+    char mbuf[16];
+    size_t j = 0;
+    while (mode[j] && j + 1 < sizeof(mbuf)) { mbuf[j] = (mode[j] < 128) ? (char)mode[j] : 'r'; ++j; }
+    mbuf[j] = '\0';
+    return fopen(path, mbuf);
+}
+#endif
+static inline int _putenv_s(const char *name, const char *val) {
+    return (name && val) ? setenv(name, val, 1) : -1;
+}
 static inline int gmtime_s(struct tm *out, const time_t *t) {
     return gmtime_r(t, out) ? 0 : -1;
 }

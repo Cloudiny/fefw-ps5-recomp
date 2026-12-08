@@ -76,6 +76,54 @@ static inline DWORD GetModuleBaseNameA(HANDLE hProc, HMODULE hMod, LPSTR lpBaseN
     return (DWORD)len;
 }
 
+typedef struct _PSAPI_WS_WATCH_INFORMATION {
+    LPVOID FaultingPc;
+    LPVOID FaultingVa;
+} PSAPI_WS_WATCH_INFORMATION, *PPSAPI_WS_WATCH_INFORMATION;
+
+typedef struct _PSAPI_WS_WATCH_INFORMATION_EX {
+    PSAPI_WS_WATCH_INFORMATION BasicInfo;
+    ULONG_PTR FaultingThreadId;
+    ULONG_PTR Flags;
+} PSAPI_WS_WATCH_INFORMATION_EX, *PPSAPI_WS_WATCH_INFORMATION_EX;
+
+typedef union _PSAPI_WORKING_SET_EX_BLOCK {
+    ULONG_PTR Flags;
+    struct {
+        ULONG_PTR Valid : 1;
+        ULONG_PTR ShareCount : 3;
+        ULONG_PTR Win32Protection : 11;
+        ULONG_PTR Shared : 1;
+        ULONG_PTR Node : 6;
+        ULONG_PTR Locked : 1;
+        ULONG_PTR LargePage : 1;
+        ULONG_PTR Priority : 3;
+        ULONG_PTR Reserved : 5;
+        ULONG_PTR SharedOriginal : 1;
+        ULONG_PTR Bad : 1;
+    };
+} PSAPI_WORKING_SET_EX_BLOCK;
+
+typedef struct _PSAPI_WORKING_SET_EX_INFORMATION {
+    PVOID VirtualAddress;
+    PSAPI_WORKING_SET_EX_BLOCK VirtualAttributes;
+} PSAPI_WORKING_SET_EX_INFORMATION, *PPSAPI_WORKING_SET_EX_INFORMATION;
+
+static inline BOOL QueryWorkingSetEx(HANDLE h, PVOID info, DWORD cb) {
+    (void)h;
+    if (info && cb >= sizeof(PSAPI_WORKING_SET_EX_INFORMATION)) {
+        size_t n = cb / sizeof(PSAPI_WORKING_SET_EX_INFORMATION);
+        PSAPI_WORKING_SET_EX_INFORMATION *arr = (PSAPI_WORKING_SET_EX_INFORMATION *)info;
+        for (size_t i = 0; i < n; ++i) arr[i].VirtualAttributes.Valid = 1;
+    }
+    return TRUE;
+}
+
+static inline BOOL InitializeProcessForWsWatch(HANDLE h) { (void)h; return FALSE; }
+static inline BOOL GetWsChangesEx(HANDLE h, PPSAPI_WS_WATCH_INFORMATION_EX info, DWORD *cb) {
+    (void)h; (void)info; if (cb) *cb = 0; return FALSE;
+}
+
 #ifdef __cplusplus
 }
 #endif

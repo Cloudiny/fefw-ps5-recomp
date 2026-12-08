@@ -58,6 +58,14 @@ bool SDLCALL SDL_SetHintWithPriority(const char *name, const char *value, SDL_Hi
 const char * SDLCALL SDL_GetHint(const char *name);
 bool SDLCALL SDL_GetBooleanProperty(SDL_PropertiesID props, const char *name, bool default_value);
 Uint64 SDLCALL SDL_GetTicksNS(void);
+static inline Uint64 SDL_GetTicks(void) { return SDL_GetTicksNS() / 1000000ULL; }
+static inline void SDL_UpdateJoysticks(void) {}
+#define SDL_PIXELFORMAT_RGBA32 0x16462004u
+#define SDL_KMOD_NONE  0x0000u
+#define SDL_KMOD_SHIFT 0x0003u
+#define SDL_KMOD_CTRL  0x00C0u
+#define SDL_KMOD_ALT   0x0300u
+#define SDL_KMOD_GUI   0x0C00u
 Uint32 SDLCALL SDL_rand_bits(void);
 void SDLCALL SDL_GUIDToString(SDL_GUID guid, char *pszGUID, int cbGUID);
 

@@ -14,8 +14,22 @@ extern "C" {
 #define UNDNAME_NO_ACCESS_SPECIFIERS 0x0080u
 #define UNDNAME_NO_MS_KEYWORDS       0x0002u
 #define UNDNAME_NO_FUNCTION_RETURNS  0x0004u
+#define UNDNAME_NO_MEMBER_TYPE       0x0200u
+#define UNDNAME_NO_ALLOCATION_MODEL  0x0008u
+#define UNDNAME_NO_ALLOCATION_LANGUAGE 0x0010u
+#define UNDNAME_NO_THISTYPE          0x0060u
 #define UNDNAME_COMPLETE             0x0000u
 #define MAX_SYM_NAME 2000
+
+static inline DWORD UnDecorateSymbolName(LPCSTR name, LPSTR out, DWORD maxLen, DWORD flags) {
+    (void)flags;
+    if (!name || !out || maxLen == 0) return 0;
+    size_t n = strlen(name);
+    if (n >= maxLen) n = maxLen - 1;
+    memcpy(out, name, n);
+    out[n] = '\0';
+    return (DWORD)n;
+}
 
 typedef struct _SYMBOL_INFO {
     ULONG SizeOfStruct;
