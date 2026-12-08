@@ -97,6 +97,21 @@ def stage_headers(work_dir: Path) -> tuple[Path, Path, Path]:
     )
 
     volk_dir = work_dir / "deps" / "volk"
+    volk_c = volk_dir / "volk.c"
+    if volk_c.is_file():
+        vc_txt = volk_c.read_text(encoding="utf-8")
+        if "vk_icdGetInstanceProcAddr" not in vc_txt and "VkResult volkInitialize(void)" in vc_txt:
+            vc_txt = vc_txt.replace(
+                "VkResult volkInitialize(void)\n{",
+                "extern PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance, const char*);\n"
+                "VkResult volkInitialize(void)\n{\n"
+                "#ifdef __PROSPERO__\n"
+                "\tvolkInitializeCustom(vk_icdGetInstanceProcAddr);\n"
+                "\treturn VK_SUCCESS;\n"
+                "#endif",
+                1,
+            )
+            volk_c.write_text(vc_txt, encoding="utf-8")
     return stage_inc, gen_dir, volk_dir
 
 

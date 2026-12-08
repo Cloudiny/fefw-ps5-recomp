@@ -13,6 +13,7 @@
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <cstdint>
@@ -34,6 +35,9 @@ extern int32_t scePadSetVibration(int32_t handle, const void *param);
 }
 #endif
 
+#ifdef __PROSPERO__
+extern "C" int32_t sceSystemServiceLoadExec(const char *path, const char *const argv[]);
+#endif
 namespace nxrt::platform {
 namespace {
 
@@ -248,7 +252,23 @@ bool gamepad_rumble(uint32_t id, uint16_t low, uint16_t high, uint32_t) {
 #endif
 }
 
-int pump_events(bool, int) { return 0; }
+int pump_events(bool, int) {
+#ifdef __PROSPERO__
+    static uint64_t last_flag_check = 0;
+    uint64_t now = ticks_ns();
+    if (now - last_flag_check >= 250000000ULL) {
+        last_flag_check = now;
+        if (access("/mnt/ext1/fefw-ps5/exit.flag", F_OK) == 0) {
+            unlink("/mnt/ext1/fefw-ps5/exit.flag");
+            g_quit.store(true, std::memory_order_release);
+            nxrt::log_flush();
+            ::sceSystemServiceLoadExec("exit", nullptr);
+            _exit(0);
+        }
+    }
+#endif
+    return 0;
+}
 bool quit_requested() { return g_quit.load(std::memory_order_acquire); }
 void clear_quit() { g_quit.store(false, std::memory_order_release); }
 void request_quit() { g_quit.store(true, std::memory_order_release); }
