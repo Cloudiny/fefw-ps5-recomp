@@ -27,6 +27,7 @@ ZSTD_DIR = WORK_DEFAULT / "deps" / "zstd" / "lib"
 # TUs replaced by native ps5/ backends or excluded as PC/Windows/NVIDIA/Intel-only (Golden Rule §18.1 & §19.1)
 SKIP_RUNTIME_SRC = {
     "mem/memory.cpp",
+    "gfx/overlay.cpp",
     "media/movie_mf.cpp",
     "services/audio_xaudio2.cpp",
     "services/audio_devices.cpp",
@@ -213,6 +214,7 @@ def main() -> int:
         "fefw_audio_ps5.cpp",
         "fefw_movie_ps5.cpp",
         "fefw_platform_ps5.cpp",
+        "fefw_overlay_ps5.cpp",
         "fefw_stubs_ps5.cpp",
     ):
         p = PROJECT_ROOT / "ps5" / name

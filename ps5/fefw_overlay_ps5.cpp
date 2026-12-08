@@ -1,0 +1,485 @@
+/*
+ * fefw-ps5-recomp — Native PS5 In-Game Menu & 5-Position FPS HUD (nxrt::gfx::Overlay)
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Palette matches Fire Emblem: Fortune's Weave in-game UI:
+ *   - Panel bg:        #11222C (translucent dark slate-teal)
+ *   - Header bg:       #0D1B23
+ *   - Metallic border: #5D747E / gold accent #C9B684
+ *   - Selected row:    #3A3F32 with #C6B074 highlight border
+ *   - Primary text:    #ECE8DC (ivory), muted #8EA3AD
+ *
+ * Scoped strictly to PS5 controls (no PC window/keyboard/DLSS/RenderDoc options),
+ * 100% clean English ASCII, with 5-position adjustable FPS HUD (Golden Rules).
+ */
+#include "nxrt/overlay.h"
+
+#include <volk.h>
+#include <imgui.h>
+#include <imgui_impl_vulkan.h>
+
+#include "nxrt/config.h"
+#include "nxrt/input_source.h"
+#include "nxrt/log.h"
+#include "nxrt/nvn.h"
+#include "nxrt/platform.h"
+#include "nxrt/services_api.h"
+#include "fps_stats.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <mutex>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#ifdef __PROSPERO__
+extern "C" {
+extern int32_t sceSystemServiceLoadExec(const char *path, const char *const argv[]);
+}
+#endif
+
+namespace nxrt::gfx {
+namespace {
+
+constexpr const char *kTag = "overlay_ps5";
+std::atomic<int> g_shader_backlog{0};
+
+/* 5-position FPS HUD (0=Off, 1=Top-Left, 2=Top-Center, 3=Top-Right, 4=Bottom-Left, 5=Bottom-Right) */
+constexpr const char *kHudPosNames[6] = {
+    "Off",
+    "Top-Left",
+    "Top-Center",
+    "Top-Right",
+    "Bottom-Left",
+    "Bottom-Right",
+};
+
+constexpr const char *kResNames[4] = {
+    "720P",
+    "1080P",
+    "1440P EXP (RESTART)",
+    "4K EXP (RESTART)",
+};
+
+constexpr const char *kResShort[4] = {
+    "720P",
+    "1080P",
+    "1440P",
+    "4K",
+};
+
+constexpr double kFpsTargets[3] = {30.0, 60.0, 0.0};
+constexpr const char *kFpsLabels[3] = {"30 FPS (Native)", "60 FPS", "Uncapped"};
+
+/* Apply Fire Emblem: Fortune's Weave slate-teal & gold theme to ImGui */
+void apply_fefw_theme(ImGuiStyle &st) {
+    ImGui::StyleColorsDark(&st);
+    st.WindowRounding = 2.0f;
+    st.ChildRounding = 2.0f;
+    st.FrameRounding = 2.0f;
+    st.PopupRounding = 2.0f;
+    st.GrabRounding = 2.0f;
+    st.TabRounding = 2.0f;
+    st.WindowBorderSize = 2.0f;
+    st.FrameBorderSize = 1.0f;
+    st.WindowPadding = ImVec2(18.0f, 14.0f);
+    st.FramePadding = ImVec2(10.0f, 6.0f);
+    st.ItemSpacing = ImVec2(10.0f, 8.0f);
+
+    ImVec4 *c = st.Colors;
+    c[ImGuiCol_Text]                 = ImVec4(0.925f, 0.910f, 0.863f, 1.00f); /* #ECE8DC ivory */
+    c[ImGuiCol_TextDisabled]         = ImVec4(0.557f, 0.639f, 0.678f, 1.00f); /* #8EA3AD muted slate */
+    c[ImGuiCol_WindowBg]             = ImVec4(0.067f, 0.133f, 0.173f, 0.94f); /* #11222C dark slate-teal */
+    c[ImGuiCol_ChildBg]              = ImVec4(0.055f, 0.110f, 0.145f, 0.85f); /* #0E1C25 */
+    c[ImGuiCol_PopupBg]              = ImVec4(0.067f, 0.133f, 0.173f, 0.96f);
+    c[ImGuiCol_Border]               = ImVec4(0.365f, 0.455f, 0.494f, 0.92f); /* #5D747E metallic border */
+    c[ImGuiCol_BorderShadow]         = ImVec4(0.020f, 0.045f, 0.060f, 0.60f);
+    c[ImGuiCol_FrameBg]              = ImVec4(0.090f, 0.176f, 0.224f, 0.90f); /* #172D39 */
+    c[ImGuiCol_FrameBgHovered]       = ImVec4(0.227f, 0.247f, 0.196f, 0.95f); /* #3A3F32 olive-gold */
+    c[ImGuiCol_FrameBgActive]        = ImVec4(0.310f, 0.325f, 0.235f, 1.00f);
+    c[ImGuiCol_TitleBg]              = ImVec4(0.051f, 0.106f, 0.137f, 0.98f); /* #0D1B23 deep header */
+    c[ImGuiCol_TitleBgActive]        = ImVec4(0.051f, 0.106f, 0.137f, 0.98f);
+    c[ImGuiCol_TitleBgCollapsed]     = ImVec4(0.051f, 0.106f, 0.137f, 0.85f);
+    c[ImGuiCol_Header]               = ImVec4(0.227f, 0.247f, 0.196f, 0.92f); /* #3A3F32 selected row */
+    c[ImGuiCol_HeaderHovered]        = ImVec4(0.290f, 0.310f, 0.225f, 0.98f);
+    c[ImGuiCol_HeaderActive]         = ImVec4(0.350f, 0.360f, 0.250f, 1.00f);
+    c[ImGuiCol_Button]               = ImVec4(0.110f, 0.205f, 0.255f, 0.92f);
+    c[ImGuiCol_ButtonHovered]        = ImVec4(0.227f, 0.247f, 0.196f, 0.98f); /* #3A3F32 */
+    c[ImGuiCol_ButtonActive]         = ImVec4(0.340f, 0.345f, 0.240f, 1.00f);
+    c[ImGuiCol_CheckMark]            = ImVec4(0.788f, 0.714f, 0.518f, 1.00f); /* #C9B684 gold */
+    c[ImGuiCol_SliderGrab]           = ImVec4(0.776f, 0.690f, 0.455f, 1.00f); /* #C6B074 gold */
+    c[ImGuiCol_SliderGrabActive]     = ImVec4(0.886f, 0.827f, 0.639f, 1.00f); /* #E2D3A3 */
+    c[ImGuiCol_Separator]            = ImVec4(0.310f, 0.396f, 0.435f, 0.85f); /* #4F656F */
+    c[ImGuiCol_NavHighlight]         = ImVec4(0.776f, 0.690f, 0.455f, 1.00f); /* #C6B074 gold nav */
+}
+
+}  // namespace
+
+void set_shader_backlog(int pending) { g_shader_backlog.store(pending, std::memory_order_relaxed); }
+int shader_backlog() { return g_shader_backlog.load(std::memory_order_relaxed); }
+void draw_mod_panels() {}
+bool has_mod_panels() { return false; }
+
+struct Overlay::Impl {
+    Context ctx{};
+    ImGuiContext *imgui = nullptr;
+    ImGuiStyle base_style{};
+    VkFormat color_format = VK_FORMAT_B8G8R8A8_UNORM;
+    bool backend_ready = false;
+    float ui_scale = 1.0f;
+
+    std::mutex mu;
+    std::atomic<bool> visible{false};
+    std::atomic<uint64_t> drawn{0};
+    std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
+
+    /* PS5-scoped settings */
+    int hud_pos = 1;       /* 0=Off, 1=Top-Left, 2=Top-Center, 3=Top-Right, 4=Bottom-Left, 5=Bottom-Right */
+    int res_idx = 1;       /* 0=720P, 1=1080P, 2=1440P EXP, 3=4K EXP */
+    int fps_idx = 0;       /* 0=30, 1=60, 2=Uncapped */
+    int audio_vol = 100;   /* 0..100 % */
+    bool show_frametime = true;
+    int selected_row = 0;
+    std::string status_msg;
+
+    /* DualSense state */
+    uint64_t prev_buttons = 0;
+    uint64_t swallow_mask = 0;
+    float rstick_x = 0.0f;
+    float rstick_y = 0.0f;
+
+    /* Rolling FPS stats */
+    double fps_ema = 0.0;
+    double ms_ema = 0.0;
+
+    void update_scale(VkExtent2D ext) {
+        float s = std::clamp(static_cast<float>(ext.height) / 1080.0f, 0.75f, 2.25f);
+        if (std::fabs(s - ui_scale) > 0.01f) {
+            ui_scale = s;
+            ImGuiStyle st = base_style;
+            st.ScaleAllSizes(s);
+            ImGui::GetStyle() = st;
+            ImGui::GetIO().FontGlobalScale = s;
+        }
+    }
+
+    void draw_fps_hud(const FrameInfo &f) {
+        if (hud_pos <= 0 || hud_pos > 5) return;
+        const float pad = 22.0f * ui_scale;
+        const float w = static_cast<float>(f.extent.width);
+        const float h = static_cast<float>(f.extent.height);
+        ImVec2 pos(pad, pad), pivot(0.0f, 0.0f);
+        switch (hud_pos) {
+            case 1: pos = ImVec2(pad, pad);         pivot = ImVec2(0.0f, 0.0f); break; /* Top-Left */
+            case 2: pos = ImVec2(w * 0.5f, pad);    pivot = ImVec2(0.5f, 0.0f); break; /* Top-Center */
+            case 3: pos = ImVec2(w - pad, pad);     pivot = ImVec2(1.0f, 0.0f); break; /* Top-Right */
+            case 4: pos = ImVec2(pad, h - pad);     pivot = ImVec2(0.0f, 1.0f); break; /* Bottom-Left */
+            case 5: pos = ImVec2(w - pad, h - pad); pivot = ImVec2(1.0f, 1.0f); break; /* Bottom-Right */
+        }
+        ImGui::SetNextWindowPos(pos, ImGuiCond_Always, pivot);
+        ImGui::SetNextWindowBgAlpha(0.84f);
+        constexpr ImGuiWindowFlags kFlags =
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+            ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+        if (ImGui::Begin("##fefw_ps5_fps_hud", nullptr, kFlags)) {
+            const ImVec4 gold(0.886f, 0.827f, 0.639f, 1.0f);
+            const ImVec4 muted(0.557f, 0.639f, 0.678f, 1.0f);
+            const int backlog = shader_backlog();
+            ImGui::TextColored(gold, "%4.1f FPS", fps_ema);
+            if (show_frametime) {
+                ImGui::SameLine();
+                ImGui::TextColored(muted, "| %.1f ms", ms_ema);
+            }
+            ImGui::SameLine();
+            ImGui::TextColored(muted, "| %s", kResShort[std::clamp(res_idx, 0, 3)]);
+            if (backlog > 0) {
+                ImGui::SameLine();
+                ImGui::TextColored(gold, "| SHADERS %d", backlog);
+            }
+        }
+        ImGui::End();
+    }
+
+    void draw_ps5_menu(const FrameInfo &f) {
+        const float w = static_cast<float>(f.extent.width);
+        const float h = static_cast<float>(f.extent.height);
+        ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(620.0f * ui_scale, 0.0f), ImGuiCond_Always);
+        constexpr ImGuiWindowFlags kFlags =
+            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove;
+
+        if (ImGui::Begin("Fire Emblem: Fortune's Weave  -  PS5 Menu", nullptr, kFlags)) {
+            const ImVec4 gold(0.788f, 0.714f, 0.518f, 1.0f);
+            const ImVec4 muted(0.557f, 0.639f, 0.678f, 1.0f);
+
+            ImGui::TextColored(gold, "DISPLAY & PERFORMANCE");
+            ImGui::Separator();
+
+            if (ImGui::Combo("Resolution", &res_idx, kResNames, 4)) {
+                status_msg = (res_idx >= 2) ? "Experimental resolution applies after restart." : "Resolution updated.";
+            }
+            if (ImGui::Combo("Frame Rate Target", &fps_idx, kFpsLabels, 3)) {
+                if (ctx.limiter) ctx.limiter->set_target_fps(kFpsTargets[fps_idx]);
+                status_msg = "Frame rate target updated.";
+            }
+
+            ImGui::Spacing();
+            ImGui::TextColored(gold, "FPS HUD");
+            ImGui::Separator();
+
+            ImGui::Combo("FPS HUD Position", &hud_pos, kHudPosNames, 6);
+            ImGui::Checkbox("Show Frame Time (ms)", &show_frametime);
+
+            ImGui::Spacing();
+            ImGui::TextColored(gold, "AUDIO");
+            ImGui::Separator();
+
+            ImGui::SliderInt("Master Volume", &audio_vol, 0, 100, "%d%%");
+
+            ImGui::Spacing();
+            ImGui::TextColored(gold, "SYSTEM");
+            ImGui::Separator();
+
+            if (ImGui::Button("Resume Game", ImVec2(-1.0f, 0.0f))) {
+                visible.store(false, std::memory_order_release);
+            }
+            if (ImGui::Button("Exit to PS5 Home", ImVec2(-1.0f, 0.0f))) {
+#ifdef __PROSPERO__
+                nxrt::log_flush();
+                sceSystemServiceLoadExec("exit", nullptr);
+                _exit(0);
+#endif
+            }
+
+            if (!status_msg.empty()) {
+                ImGui::Spacing();
+                ImGui::TextColored(gold, "%s", status_msg.c_str());
+            }
+            ImGui::Spacing();
+            ImGui::TextColored(muted, "L1+R1+OPTIONS: Toggle Menu   |   X: Select   |   O: Close");
+        }
+        ImGui::End();
+    }
+};
+
+std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error) {
+    if (!ctx.device || !ctx.renderer) {
+        if (error) *error = "Overlay::create requires device and renderer";
+        return nullptr;
+    }
+    std::unique_ptr<Overlay> o(new Overlay());
+    o->impl_ = new Impl();
+    Impl &s = *o->impl_;
+    s.ctx = ctx;
+    s.color_format = ctx.renderer->format();
+    s.hud_pos = static_cast<int>(std::clamp<int64_t>(config_get_int("ps5", "fps_hud_pos", 1), 0, 5));
+
+    IMGUI_CHECKVERSION();
+    s.imgui = ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    apply_fefw_theme(ImGui::GetStyle());
+    io.Fonts->AddFontDefaultVector();
+    ImGui::GetStyle().FontSizeBase = 18.0f;
+    s.base_style = ImGui::GetStyle();
+    const VkExtent2D e = ctx.renderer->extent();
+    io.DisplaySize = ImVec2(static_cast<float>(e.width), static_cast<float>(e.height));
+
+    VkPipelineRenderingCreateInfoKHR rci = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR};
+    rci.colorAttachmentCount = 1;
+    rci.pColorAttachmentFormats = &s.color_format;
+    ImGui_ImplVulkan_InitInfo ii = {};
+    ii.ApiVersion = VK_API_VERSION_1_3;
+    ii.Instance = ctx.device->instance();
+    ii.PhysicalDevice = ctx.device->physical();
+    ii.Device = ctx.device->device();
+    ii.QueueFamily = ctx.device->queue_family();
+    ii.Queue = ctx.device->queue();
+    ii.DescriptorPoolSize = 16;
+    ii.MinImageCount = 2;
+    ii.ImageCount = std::max(2u, ctx.renderer->image_count());
+    ii.UseDynamicRendering = true;
+    ii.PipelineInfoMain.PipelineRenderingCreateInfo = rci;
+    ii.CheckVkResultFn = [](VkResult r) {
+        static bool logged = false;
+        if (r != VK_SUCCESS && !logged) {
+            logged = true;
+            NXLOG_E(kTag, "ImGui Vulkan call failed (%d)", static_cast<int>(r));
+        }
+    };
+    if (!ImGui_ImplVulkan_Init(&ii)) {
+        if (error) *error = "ImGui_ImplVulkan_Init failed";
+        ImGui::DestroyContext(s.imgui);
+        s.imgui = nullptr;
+        return nullptr;
+    }
+    s.backend_ready = true;
+    NXLOG_I(kTag, "PS5 overlay ready (FEFW slate/gold theme, 5-position FPS HUD=%s)", kHudPosNames[s.hud_pos]);
+    return o;
+}
+
+Overlay::~Overlay() {
+    if (!impl_) return;
+    if (impl_->ctx.device) impl_->ctx.device->wait_idle();
+    if (impl_->backend_ready) ImGui_ImplVulkan_Shutdown();
+    if (impl_->imgui) ImGui::DestroyContext(impl_->imgui);
+    delete impl_;
+}
+
+bool Overlay::handle_event(const input::Event &) { return visible(); }
+void Overlay::set_visible(bool v) { if (impl_) impl_->visible.store(v, std::memory_order_release); }
+bool Overlay::visible() const { return impl_ && impl_->visible.load(std::memory_order_acquire); }
+void Overlay::toggle() { if (impl_) impl_->visible.store(!visible(), std::memory_order_release); }
+int Overlay::toggle_scancode() const { return 0; }
+int Overlay::mods_scancode() const { return 0; }
+void Overlay::set_toggle_scancode(int) {}
+bool Overlay::keyboard_open() const { return false; }
+bool Overlay::blocks_game() const { return visible(); }
+void Overlay::set_keyboard_abxy(bool) {}
+uint64_t Overlay::set_keyboard_pad(uint64_t, int, int) { return 0; }
+bool Overlay::wants_input() const { return visible(); }
+bool Overlay::wants_mouse() const { return false; }
+bool Overlay::wants_keyboard() const { return visible(); }
+void Overlay::add_panel(const std::string &, std::function<void()>) {}
+void Overlay::set_menu(std::function<void()>) {}
+void Overlay::request_hide() { set_visible(false); }
+const Overlay::Context &Overlay::context() const { return impl_->ctx; }
+
+uint64_t Overlay::set_menu_pad(uint64_t buttons, int lx, int ly, int rx, int ry) {
+    if (!impl_) return 0;
+    Impl &s = *impl_;
+    const uint64_t chord1 = hid::btn(hid::kBtnL) | hid::btn(hid::kBtnR) | hid::btn(hid::kBtnPlus);
+    const uint64_t chord2 = hid::btn(hid::kBtnMinus) | hid::btn(hid::kBtnPlus);
+    const bool hit1 = ((buttons & chord1) == chord1) && ((s.prev_buttons & chord1) != chord1);
+    const bool hit2 = ((buttons & chord2) == chord2) && ((s.prev_buttons & chord2) != chord2);
+    if (hit1 || hit2) {
+        const bool now_vis = !s.visible.load(std::memory_order_acquire);
+        s.visible.store(now_vis, std::memory_order_release);
+        if (!now_vis) s.swallow_mask = buttons;
+    }
+    s.prev_buttons = buttons;
+
+    if (!s.visible.load(std::memory_order_acquire)) {
+        s.swallow_mask &= buttons;
+        s.rstick_x = 0.0f;
+        s.rstick_y = 0.0f;
+        return s.swallow_mask;
+    }
+
+    std::lock_guard lk(s.mu);
+    ImGui::SetCurrentContext(s.imgui);
+    ImGuiIO &io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiKey_GamepadDpadUp,    (buttons & hid::btn(hid::kBtnUp))    != 0 || ly > 16000);
+    io.AddKeyEvent(ImGuiKey_GamepadDpadDown,  (buttons & hid::btn(hid::kBtnDown))  != 0 || ly < -16000);
+    io.AddKeyEvent(ImGuiKey_GamepadDpadLeft,  (buttons & hid::btn(hid::kBtnLeft))  != 0 || lx < -16000);
+    io.AddKeyEvent(ImGuiKey_GamepadDpadRight, (buttons & hid::btn(hid::kBtnRight)) != 0 || lx > 16000);
+    io.AddKeyEvent(ImGuiKey_GamepadFaceDown,  (buttons & hid::btn(hid::kBtnA))     != 0);
+    io.AddKeyEvent(ImGuiKey_GamepadFaceRight, (buttons & hid::btn(hid::kBtnB))     != 0);
+    io.AddKeyEvent(ImGuiKey_GamepadL1,        (buttons & hid::btn(hid::kBtnL))     != 0);
+    io.AddKeyEvent(ImGuiKey_GamepadR1,        (buttons & hid::btn(hid::kBtnR))     != 0);
+
+    if ((buttons & hid::btn(hid::kBtnB)) && !(s.swallow_mask & hid::btn(hid::kBtnB))) {
+        /* Circle closes menu when not editing a combo */
+        if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+            s.visible.store(false, std::memory_order_release);
+            s.swallow_mask = buttons;
+        }
+    }
+    s.rstick_x = static_cast<float>(rx) / 32767.0f;
+    s.rstick_y = static_cast<float>(ry) / 32767.0f;
+    return ~0ull;
+}
+
+void Overlay::menu_right_stick(float *x, float *y) const {
+    if (!impl_) return;
+    if (x) *x = impl_->rstick_x;
+    if (y) *y = impl_->rstick_y;
+}
+
+void Overlay::apply_pending() {}
+void Overlay::apply_present_pending() {}
+void Overlay::apply_window_pending() {}
+
+void Overlay::set_counter(const CounterConfig &c) {
+    if (!impl_) return;
+    std::lock_guard lk(impl_->mu);
+    if (!c.show) {
+        impl_->hud_pos = 0;
+    } else {
+        /* Map upstream 0..3 corners into our 5-position HUD */
+        static constexpr int kMap[4] = {1, 3, 4, 5};
+        impl_->hud_pos = kMap[std::clamp(c.corner, 0, 3)];
+    }
+    impl_->show_frametime = (c.detail >= 1);
+}
+
+void Overlay::set_pointer(bool, float, float, bool) {}
+
+void Overlay::draw(const FrameInfo &f) {
+    if (!impl_ || !impl_->backend_ready) return;
+    Impl &s = *impl_;
+    const bool show_menu = s.visible.load(std::memory_order_acquire);
+    const bool show_hud = (s.hud_pos > 0);
+    if (!show_menu && !show_hud) return;
+
+    std::lock_guard lk(s.mu);
+    const auto now = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(now - s.last_frame).count();
+    s.last_frame = now;
+    if (dt > 1e-5 && dt < 2.0) {
+        const double inst_ms = dt * 1000.0;
+        const double inst_fps = 1.0 / dt;
+        s.ms_ema = (s.ms_ema <= 0.0) ? inst_ms : (s.ms_ema * 0.90 + inst_ms * 0.10);
+        s.fps_ema = (s.fps_ema <= 0.0) ? inst_fps : (s.fps_ema * 0.90 + inst_fps * 0.10);
+    }
+
+    ImGui::SetCurrentContext(s.imgui);
+    ImGuiIO &io = ImGui::GetIO();
+    io.DeltaTime = static_cast<float>(std::clamp(dt, 1.0 / 1000.0, 0.25));
+    io.DisplaySize = ImVec2(static_cast<float>(f.extent.width), static_cast<float>(f.extent.height));
+    s.update_scale(f.extent);
+
+    ImGui_ImplVulkan_NewFrame();
+    ImGui::NewFrame();
+    if (show_hud) s.draw_fps_hud(f);
+    if (show_menu) s.draw_ps5_menu(f);
+    ImGui::Render();
+
+    ImDrawData *dd = ImGui::GetDrawData();
+    if (!dd || dd->TotalVtxCount == 0) return;
+
+    VkRenderingAttachmentInfoKHR att = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR};
+    att.imageView = f.view;
+    att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+    VkRenderingInfoKHR ri = {VK_STRUCTURE_TYPE_RENDERING_INFO_KHR};
+    ri.renderArea = {{0, 0}, f.extent};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &att;
+
+    vkCmdBeginRenderingKHR(f.cmd, &ri);
+    ImGui_ImplVulkan_RenderDrawData(dd, f.cmd);
+    vkCmdEndRenderingKHR(f.cmd);
+    s.drawn.fetch_add(1, std::memory_order_relaxed);
+}
+
+void Overlay::install_on_renderer() {
+    if (!impl_ || !impl_->ctx.renderer) return;
+    impl_->ctx.renderer->set_overlay_hook([this](const FrameInfo &f) { this->draw(f); });
+}
+
+uint64_t Overlay::frames_drawn() const { return impl_ ? impl_->drawn.load(std::memory_order_relaxed) : 0; }
+
+}  // namespace nxrt::gfx
