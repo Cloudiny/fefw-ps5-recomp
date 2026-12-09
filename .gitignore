@@ -1,5 +1,7 @@
 # Build outputs & packaged PS5 titles
+build
 build/
+out
 out/
 dist/
 AppDir/
