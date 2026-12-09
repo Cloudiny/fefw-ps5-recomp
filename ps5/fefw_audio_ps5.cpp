@@ -74,7 +74,7 @@ public:
             0,
             kGrain,
             48000,
-            0     /* SCE_AUDIO_OUT_PARAM_FORMAT_S16_STEREO */
+            1u    /* SCE_AUDIO_OUT_PARAM_FORMAT_S16_STEREO (0 = MONO, 1 = STEREO!) */
         );
         if (h < 0) {
             NXLOG_E(kTag, "sceAudioOutOpen failed: 0x%x", static_cast<unsigned>(h));
@@ -186,8 +186,11 @@ private:
     }
 
     void drain_loop() {
-        int16_t grain[kGrain * 2u];
+        alignas(64) int16_t grains[2][kGrain * 2u];
+        uint32_t gidx = 0;
         while (running_.load(std::memory_order_acquire)) {
+            int16_t *grain = grains[gidx & 1u];
+            ++gidx;
             const uint64_t rd = rd_.load(std::memory_order_relaxed);
             const uint64_t wr = wr_.load(std::memory_order_acquire);
             const uint32_t avail = (wr >= rd) ? static_cast<uint32_t>(wr - rd) : 0u;
@@ -199,7 +202,7 @@ private:
                 }
                 rd_.store(rd + kGrain, std::memory_order_release);
             } else {
-                std::memset(grain, 0, sizeof(grain));
+                std::memset(grain, 0, sizeof(grains[0]));
                 if (started_) {
                     underruns_.fetch_add(1, std::memory_order_relaxed);
                 }

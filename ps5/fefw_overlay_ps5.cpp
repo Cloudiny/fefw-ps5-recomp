@@ -153,9 +153,37 @@ struct Overlay::Impl {
     float rstick_x = 0.0f;
     float rstick_y = 0.0f;
 
-    /* Rolling FPS stats */
+    /* Rolling FPS stats & Golden Rules 4.5s boot toast */
     double fps_ema = 0.0;
     double ms_ema = 0.0;
+    bool toast_started = false;
+    bool toast_done = false;
+    std::chrono::steady_clock::time_point toast_t0{};
+
+    void draw_boot_toast(const FrameInfo &f, float alpha) {
+        if (alpha <= 0.005f) return;
+        const float pad = 24.0f * ui_scale;
+        const float w = static_cast<float>(f.extent.width);
+        const float h = static_cast<float>(f.extent.height);
+        /* Avoid colliding with Bottom-Right FPS HUD if active */
+        const float y_off = (hud_pos == 5) ? (pad + 54.0f * ui_scale) : pad;
+        ImGui::SetNextWindowPos(ImVec2(w - pad, h - y_off), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+        ImGui::SetNextWindowBgAlpha(0.86f * alpha);
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+        constexpr ImGuiWindowFlags kFlags =
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+            ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+        if (ImGui::Begin("##fefw_ps5_boot_toast", nullptr, kFlags)) {
+            const ImVec4 gold(0.788f, 0.714f, 0.518f, alpha);
+            const ImVec4 muted(0.557f, 0.639f, 0.678f, alpha);
+            ImGui::TextColored(gold, "PS5 PORT");
+            ImGui::SameLine();
+            ImGui::TextColored(muted, "// GITHUB.COM/CLOUDINY");
+        }
+        ImGui::End();
+        ImGui::PopStyleVar();
+    }
 
     void update_scale(VkExtent2D ext) {
         float s = std::clamp(static_cast<float>(ext.height) / 1080.0f, 0.75f, 2.25f);
@@ -218,6 +246,9 @@ struct Overlay::Impl {
         if (ImGui::Begin("Fire Emblem: Fortune's Weave  -  PS5 Menu", nullptr, kFlags)) {
             const ImVec4 gold(0.788f, 0.714f, 0.518f, 1.0f);
             const ImVec4 muted(0.557f, 0.639f, 0.678f, 1.0f);
+
+            ImGui::TextColored(muted, "PS5 Port  |  github.com/Cloudiny");
+            ImGui::Spacing();
 
             ImGui::TextColored(gold, "DISPLAY & PERFORMANCE");
             ImGui::Separator();
@@ -444,12 +475,29 @@ void Overlay::set_pointer(bool, float, float, bool) {}
 void Overlay::draw(const FrameInfo &f) {
     if (!impl_ || !impl_->backend_ready) return;
     Impl &s = *impl_;
+    const auto now = std::chrono::steady_clock::now();
+    float toast_alpha = 0.0f;
+    if (!s.toast_done) {
+        if (!s.toast_started) {
+            s.toast_started = true;
+            s.toast_t0 = now;
+        }
+        const double elapsed = std::chrono::duration<double>(now - s.toast_t0).count();
+        if (elapsed < 3.5) {
+            toast_alpha = 1.0f;
+        } else if (elapsed < 4.5) {
+            toast_alpha = static_cast<float>(4.5 - elapsed);
+        } else {
+            s.toast_done = true;
+            toast_alpha = 0.0f;
+        }
+    }
     const bool show_menu = s.visible.load(std::memory_order_acquire);
     const bool show_hud = (s.hud_pos > 0);
-    if (!show_menu && !show_hud) return;
+    const bool show_toast = (toast_alpha > 0.005f);
+    if (!show_menu && !show_hud && !show_toast) return;
 
     std::lock_guard lk(s.mu);
-    const auto now = std::chrono::steady_clock::now();
     const double dt = std::chrono::duration<double>(now - s.last_frame).count();
     s.last_frame = now;
     if (dt > 1e-5 && dt < 2.0) {
@@ -468,6 +516,7 @@ void Overlay::draw(const FrameInfo &f) {
     ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
     if (show_hud) s.draw_fps_hud(f);
+    if (show_toast) s.draw_boot_toast(f, toast_alpha);
     if (show_menu) s.draw_ps5_menu(f);
     ImGui::Render();
 
