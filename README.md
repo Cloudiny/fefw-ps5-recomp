@@ -74,8 +74,8 @@ Click **Verify Kit** on first launch; it should report `kit.json`, `clang`, `ld.
 
 ---
 
-## Credits & License
+## Licensing & Attribution
 
-- Upstream PC static recompilation: [ObeliskChamber](https://github.com/xinthefreefallxai/ObeliskChamber) & [fefw-recomp](https://github.com/metrist38/fefw-recomp) (GPL-3.0).
-- PS5 Homebrew Toolchain & Vulkan: `ps5-payload-dev/sdk`, `PS5_Vulkan`, `PS5_Mesa`, `SvenGDK/UFS2Tool` (BSD-2-Clause).
-- Licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE)).
+- PS5 platform layer, Fire Emblem Control Deck & HUD, DualSense `swkbd` OSK, Builder GUI, and packaging scripts are licensed under **GPL-3.0-or-later** ([LICENSE](LICENSE)) with **GPLv3 Section 7(b) Author Attribution** ([NOTICE](NOTICE)): the brief PS5 startup boot toast (`PS5 PORT // GITHUB.COM/CLOUDINY`), in-game Control Deck credit (`GITHUB.COM/CLOUDINY`), and Builder repo attribution are designated as *Appropriate Legal Notices* and **must be preserved (do not remove)** in redistributed or modified builds.
+- Upstream PC static recompilation: [ObeliskChamber](https://github.com/xinthefreefallxai/ObeliskChamber) & [fefw-recomp](https://github.com/metrist38/fefw-recomp) (`GPL-3.0`, preserved under `third_party/upstream/`); see [CREDITS.md](CREDITS.md) for full third-party attribution.
+- PS5 Homebrew Toolchain & Vulkan: `ps5-payload-dev/sdk`, `PS5_Vulkan`, `PS5_Mesa`, `SvenGDK/UFS2Tool` (`BSD-2-Clause`).
