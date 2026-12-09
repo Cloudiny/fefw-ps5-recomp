@@ -378,7 +378,11 @@ def generate_ps5_home_dds(
             offset_y=options.cover_offset_y,
         )
         bg_logo = bg_clean.copy()
-        if options.logo_image is not None and options.logo_image.is_file():
+        if (
+            options.overlay_logo_on_pic0
+            and options.logo_image is not None
+            and options.logo_image.is_file()
+        ):
             logo_im = Image.open(options.logo_image).convert("RGBA")
             _overlay_logo(
                 bg_logo,

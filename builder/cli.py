@@ -43,6 +43,8 @@ from builder.ftp_deploy import (
     SUPPORTED_STORAGE_ROOTS,
     default_prompts_dir,
     deploy_full_title,
+    deploy_title_update,
+    detect_installed_title,
     normalize_storage_root,
     prompts_dir_name_for_layout,
     storage_paths,
@@ -640,7 +642,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--jobs", type=int, default=None, help="Parallel compile jobs for --build.")
     parser.add_argument("--cover-image", type=Path, default=None, help="Optional user-supplied cover image.")
     parser.add_argument("--logo-image", type=Path, default=None, help="Optional user-supplied transparent logo image.")
+    parser.add_argument("--logo-on-icon", action="store_true", help="Overlay logo image onto 512x512 icon0.png (off by default).")
+    parser.add_argument("--logo-on-pic0", action="store_true", help="Overlay logo image onto 4K pic0.dds background (off by default).")
     parser.add_argument("--generate-artwork", action="store_true", help="Generate/update sce_sys artwork without rebuilding eboot.")
+    parser.add_argument("--detect-installed", action="store_true", help=f"Auto-detect whether {TITLE_ID} already exists on PS5 over FTP.")
+    parser.add_argument("--update-only", action="store_true", help=f"Fast incremental FTP update for existing {TITLE_ID} (eboot.bin + sce_sys + appmeta).")
     return parser
 
 
@@ -664,7 +670,12 @@ def main(argv: list[str] | None = None) -> int:
 
     artwork_opts: ArtworkOptions | None = None
     if args.cover_image is not None or args.logo_image is not None:
-        artwork_opts = ArtworkOptions(cover_image=args.cover_image, logo_image=args.logo_image)
+        artwork_opts = ArtworkOptions(
+            cover_image=args.cover_image,
+            logo_image=args.logo_image,
+            overlay_logo_on_icon=args.logo_on_icon,
+            overlay_logo_on_pic0=args.logo_on_pic0,
+        )
 
     ran_action = False
     if args.generate_artwork:
@@ -725,23 +736,58 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"{t['build_done']} {eboot}")
 
+    if args.detect_installed:
+        ran_action = True
+        if not args.deploy_ftp:
+            print("Pass --deploy-ftp <PS5_IP> with --detect-installed.", file=sys.stderr)
+            return 2
+        detected = detect_installed_title(args.deploy_ftp, args.port)
+        if detected is None:
+            print(f"[ps5] {TITLE_ID} not found on {args.deploy_ftp}:{args.port}.")
+        else:
+            sz = f"{detected.eboot_size / (1024 * 1024):.1f} MiB" if detected.eboot_size is not None else "n/a"
+            print(
+                f"[ps5] Detected {detected.title_id} at {detected.title_root} "
+                f"(eboot={sz}, appmeta={detected.has_appmeta}, ffpkg={detected.has_ffpkg})"
+            )
+
     if args.deploy_ftp is not None or args.dry_run:
         ran_action = True
-        result = deploy_full_title(
-            host=args.deploy_ftp or "",
-            port=args.port,
-            title_dir=title_dir,
-            storage_root=args.storage,
-            prompts_dir=prompts_dir,
-            prompts_layout=args.prompts_layout,
-            shader_cache_dir=shaders_dir,
-            include_shaders=args.include_shaders,
-            include_prompts=args.include_prompts,
-            include_game=args.include_game,
-            force=args.force,
-            dry_run=args.dry_run,
-            progress_cb=print,
-        )
+        if args.update_only:
+            target_storage = args.storage
+            if args.deploy_ftp and not args.dry_run:
+                detected = detect_installed_title(args.deploy_ftp, args.port)
+                if detected is not None:
+                    target_storage = detected.storage_root
+                    print(f"[ps5] Auto-detected {detected.title_id} at {detected.title_root}; sending incremental update.")
+            result = deploy_title_update(
+                host=args.deploy_ftp or "",
+                port=args.port,
+                title_dir=title_dir,
+                storage_root=target_storage,
+                update_eboot=True,
+                update_artwork=True,
+                update_ini=False,
+                sync_appmeta=True,
+                dry_run=args.dry_run,
+                progress_cb=print,
+            )
+        else:
+            result = deploy_full_title(
+                host=args.deploy_ftp or "",
+                port=args.port,
+                title_dir=title_dir,
+                storage_root=args.storage,
+                prompts_dir=prompts_dir,
+                prompts_layout=args.prompts_layout,
+                shader_cache_dir=shaders_dir,
+                include_shaders=args.include_shaders,
+                include_prompts=args.include_prompts,
+                include_game=args.include_game,
+                force=args.force,
+                dry_run=args.dry_run,
+                progress_cb=print,
+            )
         print(
             f"{t['deploy_done']}: dry_run={result.dry_run}, "
             f"uploaded={len(result.uploaded)}, skipped={len(result.skipped)}"

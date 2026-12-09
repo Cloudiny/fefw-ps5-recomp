@@ -44,10 +44,13 @@ from builder.cli import (
 )
 from builder.ffpkg import build_ffpkg
 from builder.ftp_deploy import (
+    InstalledTitleInfo,
     STORAGE_LABELS,
     delete_remote_mod,
     deploy_ffpkg,
     deploy_full_title,
+    deploy_title_update,
+    detect_installed_title,
     discover_ps5_storages,
     list_remote_mods,
     normalize_storage_root,
@@ -421,14 +424,17 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         # Page 2: Layout & Art
         "p2_eyebrow": "VISUAL IDENTITY & FOLDER LAYOUT",
         "p2_title": "PS5 Layout & Cover Art",
-        "p2_desc": "Add your own Cover and Logo images — automatically cropped and converted to exact PS5 specs (512x512 icon0.png + 4K BC7 pic0/pic1.dds).",
-        "card_art_title": "Custom PS5 Cover & Logo Art (Required)",
-        "card_art_hint": "Auto-sized to exact PS5 dimensions (zero bundled/foreign artwork, no manual sliders).",
+        "p2_desc": "Add your own Cover image (and optional Logo) — automatically cropped and converted to exact PS5 specs (512x512 icon0.png + 4K BC7 pic0/pic1.dds).",
+        "card_art_title": "Custom PS5 Cover Art (Clean Cover-First + Optional Logo)",
+        "card_art_hint": "Auto-sized to exact PS5 dimensions (512x512 icon0.png + 3840x2160 BC7_UNORM pic0.dds/pic1.dds). Logo overlay is opt-in so it never clashes over cover art.",
         "lbl_cover_url": "Cover / Icon URL (optional PNG/JPG)",
         "btn_fetch_url": "Fetch Image",
-        "lbl_cover_file": "Local Cover Image (required — PNG/JPG auto-fitted to 4K BC7 pic0/pic1.dds)",
-        "lbl_logo_file": "Local Logo Overlay (required — transparent PNG centered on 512x512 icon0.png)",
+        "lbl_cover_file": "Local Cover Image (required — PNG/JPG auto-fitted to icon0.png & 4K BC7 pic0/pic1.dds)",
+        "lbl_logo_file": "Local Logo Overlay (optional — transparent PNG; only applied when enabled below)",
+        "chk_logo_icon": "Overlay logo on 512x512 icon0.png",
+        "chk_logo_pic0": "Overlay logo on 4K pic0.dds background",
         "btn_apply_art": "Apply PS5 Artwork",
+        "btn_push_art_ps5": "Send Cover/Art Update to PS5",
         "card_tree_title": "Exact PS5 Folder Structure",
         "card_tree_hint": "Target layout for /app0 (.ffpkg) and writable PS5 saves/mods.",
         # Page 3: Mods
@@ -472,6 +478,15 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             f"Safe deploy uploads {TITLE_ID}.ffpkg (when .ffpkg is checked) or the loose PS5 bundle + {INI_NAME} + "
             "shader-cache.pack (skipping unchanged files by SIZE). Per-user saves in saves/user_<uid>/ are strictly protected."
         ),
+        "card_update_title": f"Auto-Detect Installed Game ({TITLE_ID}) & Fast Update",
+        "card_update_hint": f"Detects if {TITLE_ID} already exists on your PS5 and sends only updated eboot.bin / 4K artwork / param.json (mirroring /user/appmeta/{TITLE_ID}) without re-uploading RomFS.",
+        "btn_detect_game": f"Detect {TITLE_ID} on PS5",
+        "lbl_detect_none": f"{TITLE_ID} not detected on PS5 yet (connect ftpsrv and click Detect).",
+        "lbl_detect_found": f"Installed {TITLE_ID} detected at {{path}} (eboot: {{size}}) — ready for fast update!",
+        "chk_upd_eboot": "Update eboot.bin",
+        "chk_upd_art": f"Update Cover/Art (icon0.png, 4K pic0/pic1.dds, param.json + appmeta/{TITLE_ID})",
+        "chk_upd_ini": f"Update {INI_NAME}",
+        "btn_push_update": "Send Update Only to PS5",
         # Bottom bar
         "btn_verify": "Verify Kit",
         "btn_ftp_only": "FTP Upload Only",
@@ -482,7 +497,7 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "err_decrypted_only": "Encrypted .xci / .nsp files and prod.keys are not accepted. Provide a decrypted extracted folder (exefs/ + romfs/) or decrypted archive.",
         "err_no_ip": "Enter your PS5 Local IP first (or enable Dry Run).",
         "err_no_art": "Select a cover image (or fetch one from URL) first.",
-        "err_need_cover_logo": "Both Cover and Logo images are required before building. Select both in tab '2. PS5 Layout & Art'.",
+        "err_need_cover_logo": "A Cover image is required before building. Select it in tab '2. PS5 Layout & Art' (Logo overlay is optional).",
     },
     "es": {
         "window_title": f"{APP_TITLE} — {APP_NAME} ({TITLE_ID} · v{__version__})",
@@ -539,14 +554,17 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         # Page 2: Layout & Art
         "p2_eyebrow": "IDENTIDAD VISUAL Y ESTRUCTURA",
         "p2_title": "Layout PS5 y Arte de Portada",
-        "p2_desc": "Agrega tu propia Portada y Logo — se recortan y convierten automáticamente a medidas exactas de PS5 (icon0.png 512x512 + pic0/pic1.dds 4K BC7).",
-        "card_art_title": "Arte Personalizado PS5 (Portada y Logo Obligatorios)",
-        "card_art_hint": "Ajuste automático a medidas exactas de PS5 (cero arte incluido/ajeno, sin controles manuales).",
+        "p2_desc": "Agrega tu propia Portada (y Logo opcional) — se recortan y convierten automáticamente a medidas exactas de PS5 (icon0.png 512x512 + pic0/pic1.dds 4K BC7).",
+        "card_art_title": "Arte Personalizado PS5 (Portada Limpia + Logo Opcional)",
+        "card_art_hint": "Ajuste automático a medidas exactas de PS5 (icon0.png 512x512 + pic0/pic1.dds 4K BC7_UNORM). Encimar el logo es opcional para no tapar la portada.",
         "lbl_cover_url": "URL de Portada / Ícono (PNG/JPG opcional)",
         "btn_fetch_url": "Descargar",
-        "lbl_cover_file": "Portada Local (obligatoria — PNG/JPG autoajustada a 4K BC7 pic0/pic1.dds)",
-        "lbl_logo_file": "Logo Local (obligatorio — PNG transparente centrado en icon0.png 512x512)",
+        "lbl_cover_file": "Portada Local (obligatoria — PNG/JPG autoajustada a icon0.png y 4K BC7 pic0/pic1.dds)",
+        "lbl_logo_file": "Logo Local (opcional — PNG transparente; solo se aplica si activas las casillas)",
+        "chk_logo_icon": "Encimar logo en icon0.png (512x512)",
+        "chk_logo_pic0": "Encimar logo en fondo 4K pic0.dds",
         "btn_apply_art": "Aplicar Arte PS5",
+        "btn_push_art_ps5": "Enviar Portada/Arte al PS5",
         "card_tree_title": "Estructura Exacta de Carpetas en PS5",
         "card_tree_hint": "Distribución en /app0 (.ffpkg) y carpetas escribibles de partidas y mods.",
         # Page 3: Mods
@@ -590,6 +608,15 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             f"El despliegue seguro sube {TITLE_ID}.ffpkg (si .ffpkg está activo) o el paquete PS5 + {INI_NAME} + "
             "shader-cache.pack (omitiendo archivos iguales por SIZE). Las partidas por usuario en saves/user_<uid>/ están protegidas."
         ),
+        "card_update_title": f"Autodetectar Juego Instalado ({TITLE_ID}) y Actualización Rápida",
+        "card_update_hint": f"Detecta si {TITLE_ID} ya existe en tu PS5 y envía solo los cambios de eboot.bin / arte 4K / param.json (sincronizando /user/appmeta/{TITLE_ID}) sin resubir el RomFS.",
+        "btn_detect_game": f"Detectar {TITLE_ID} en PS5",
+        "lbl_detect_none": f"{TITLE_ID} aún no detectado en el PS5 (conecta ftpsrv y presiona Detectar).",
+        "lbl_detect_found": f"{TITLE_ID} instalado detectado en {{path}} (eboot: {{size}}) — ¡listo para actualizar!",
+        "chk_upd_eboot": "Actualizar eboot.bin",
+        "chk_upd_art": f"Actualizar Portada/Arte (icon0.png, 4K pic0/pic1.dds, param.json + appmeta/{TITLE_ID})",
+        "chk_upd_ini": f"Actualizar {INI_NAME}",
+        "btn_push_update": "Enviar Solo Actualización al PS5",
         # Bottom bar
         "btn_verify": "Verificar Kit",
         "btn_ftp_only": "Solo Subir FTP",
@@ -600,7 +627,7 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "err_decrypted_only": "No se permiten archivos encriptados (.xci / .nsp) ni prod.keys. Usa una carpeta desencriptada (exefs/ + romfs/) o archivo desencriptado.",
         "err_no_ip": "Ingresa primero la IP local de tu PS5 (o activa Simulación).",
         "err_no_art": "Selecciona primero una imagen de portada (o descárgala desde URL).",
-        "err_need_cover_logo": "Se requieren tanto la Portada como el Logo antes de compilar. Selecciónalos en '2. Layout y Arte PS5'.",
+        "err_need_cover_logo": "Se requiere una imagen de Portada antes de compilar. Selecciónala en '2. Layout y Arte PS5' (el Logo es opcional).",
     },
 }
 
@@ -1219,6 +1246,7 @@ def _build_qt_classes() -> Any:
             self._mod_thumb_labels: dict[tuple[str, int], Any] = {}
             self._cat_buttons: dict[tuple[str, int], QPushButton] = {}
             self._ps5_connected = False
+            self._installed_info: InstalledTitleInfo | None = None
             self._storage_root = "/mnt/ext1"
             self._nav_buttons: list[SidebarNavItem] = []
             self._mods_loaded_once = False
@@ -1594,8 +1622,23 @@ def _build_qt_classes() -> Any:
             row_logo.addWidget(self.logo_edit, 1)
             row_logo.addWidget(self.btn_browse_logo)
 
+            logo_opt_row = QHBoxLayout()
+            self.chk_logo_icon = QCheckBox()
+            self.chk_logo_icon.setChecked(False)
+            self.chk_logo_pic0 = QCheckBox()
+            self.chk_logo_pic0.setChecked(False)
+            logo_opt_row.addWidget(self.chk_logo_icon)
+            logo_opt_row.addWidget(self.chk_logo_pic0)
+            logo_opt_row.addStretch(1)
+
+            art_btn_row = QHBoxLayout()
             self.btn_apply_art = QPushButton()
             self.btn_apply_art.clicked.connect(self._on_apply_artwork)
+            self.btn_push_art_ps5 = QPushButton()
+            self.btn_push_art_ps5.clicked.connect(self._on_push_art_to_ps5)
+            art_btn_row.addWidget(self.btn_apply_art)
+            art_btn_row.addWidget(self.btn_push_art_ps5)
+            art_btn_row.addStretch(1)
 
             a_lay.addWidget(self.c_art_title)
             a_lay.addWidget(self.c_art_hint)
@@ -1605,7 +1648,8 @@ def _build_qt_classes() -> Any:
             a_lay.addLayout(row_cov)
             a_lay.addWidget(self.lbl_logo_file)
             a_lay.addLayout(row_logo)
-            a_lay.addWidget(self.btn_apply_art, 0, Qt.AlignmentFlag.AlignLeft)
+            a_lay.addLayout(logo_opt_row)
+            a_lay.addLayout(art_btn_row)
             lay.addWidget(c_art)
 
             c_tree = QFrame()
@@ -1929,6 +1973,48 @@ def _build_qt_classes() -> Any:
             c_lay.addLayout(opt_row)
             c_lay.addWidget(self.lbl_deploy_note)
             lay.addWidget(c_conn)
+
+            c_upd = QFrame()
+            c_upd.setObjectName("Card")
+            u_lay = QVBoxLayout(c_upd)
+            u_lay.setContentsMargins(16, 14, 16, 14)
+            u_lay.setSpacing(8)
+            self.c_upd_title = QLabel()
+            self.c_upd_title.setObjectName("CardTitle")
+            self.c_upd_hint = QLabel()
+            self.c_upd_hint.setObjectName("CardHint")
+            self.c_upd_hint.setWordWrap(True)
+
+            det_row = QHBoxLayout()
+            self.btn_detect_game = QPushButton()
+            self.btn_detect_game.clicked.connect(lambda: self._on_detect_installed(silent=False))
+            self.lbl_detect_status = QLabel()
+            self.lbl_detect_status.setObjectName("CardHint")
+            self.lbl_detect_status.setWordWrap(True)
+            det_row.addWidget(self.btn_detect_game)
+            det_row.addWidget(self.lbl_detect_status, 1)
+
+            upd_opts = QHBoxLayout()
+            self.chk_upd_eboot = QCheckBox()
+            self.chk_upd_eboot.setChecked(True)
+            self.chk_upd_art = QCheckBox()
+            self.chk_upd_art.setChecked(True)
+            self.chk_upd_ini = QCheckBox()
+            self.chk_upd_ini.setChecked(False)
+            upd_opts.addWidget(self.chk_upd_eboot)
+            upd_opts.addWidget(self.chk_upd_art)
+            upd_opts.addWidget(self.chk_upd_ini)
+            upd_opts.addStretch(1)
+
+            self.btn_push_update = QPushButton()
+            self.btn_push_update.clicked.connect(self._on_push_update)
+
+            u_lay.addWidget(self.c_upd_title)
+            u_lay.addWidget(self.c_upd_hint)
+            u_lay.addLayout(det_row)
+            u_lay.addLayout(upd_opts)
+            u_lay.addWidget(self.btn_push_update, 0, Qt.AlignmentFlag.AlignLeft)
+            lay.addWidget(c_upd)
             lay.addStretch(1)
             return self._wrap_scroll(page)
 
@@ -2006,7 +2092,10 @@ def _build_qt_classes() -> Any:
             self.btn_browse_cover.setText(t["btn_browse"])
             self.lbl_logo_file.setText(t["lbl_logo_file"])
             self.btn_browse_logo.setText(t["btn_browse"])
+            self.chk_logo_icon.setText(t["chk_logo_icon"])
+            self.chk_logo_pic0.setText(t["chk_logo_pic0"])
             self.btn_apply_art.setText(t["btn_apply_art"])
+            self.btn_push_art_ps5.setText(t["btn_push_art_ps5"])
             self.c_tree_title.setText(t["card_tree_title"])
             self.c_tree_hint.setText(t["card_tree_hint"])
 
@@ -2050,6 +2139,24 @@ def _build_qt_classes() -> Any:
             self.chk_dry_run.setText(t["chk_dry_run"])
             self.chk_force.setText(t["chk_force"])
             self.lbl_deploy_note.setText(t["deploy_auto_note"])
+            self.c_upd_title.setText(t["card_update_title"])
+            self.c_upd_hint.setText(t["card_update_hint"])
+            self.btn_detect_game.setText(t["btn_detect_game"])
+            self.chk_upd_eboot.setText(t["chk_upd_eboot"])
+            self.chk_upd_art.setText(t["chk_upd_art"])
+            self.chk_upd_ini.setText(t["chk_upd_ini"])
+            self.btn_push_update.setText(t["btn_push_update"])
+            if self._installed_info is not None:
+                sz = (
+                    f"{self._installed_info.eboot_size / (1024 * 1024):.1f} MiB"
+                    if self._installed_info.eboot_size is not None
+                    else "n/a"
+                )
+                self.lbl_detect_status.setText(
+                    t["lbl_detect_found"].format(path=self._installed_info.title_root, size=sz)
+                )
+            else:
+                self.lbl_detect_status.setText(t["lbl_detect_none"])
 
             cur_idx = self.storage_combo.currentIndex()
             for i in range(self.storage_combo.count()):
@@ -2148,6 +2255,7 @@ def _build_qt_classes() -> Any:
                 self._apply_lang()
                 self._refresh_tree()
                 self._log(f"[ps5] Connected to {dlg.selected_host}:{dlg.selected_port} (storage={self._storage_root})")
+                self._on_detect_installed(silent=True)
 
         def _browse_game_folder(self) -> None:
             d = QFileDialog.getExistingDirectory(self, UI_STRINGS[self._lang]["lbl_game_input"])
@@ -2194,6 +2302,9 @@ def _build_qt_classes() -> Any:
                 self.btn_build,
                 self.btn_build_deploy,
                 self.btn_apply_art,
+                self.btn_push_art_ps5,
+                self.btn_detect_game,
+                self.btn_push_update,
                 self.btn_connect_sb,
                 self.btn_lang_es,
                 self.btn_lang_en,
@@ -2253,6 +2364,8 @@ def _build_qt_classes() -> Any:
             opts = ArtworkOptions(
                 cover_image=Path(cover_txt),
                 logo_image=Path(logo_txt) if logo_txt and Path(logo_txt).is_file() else None,
+                overlay_logo_on_icon=self.chk_logo_icon.isChecked(),
+                overlay_logo_on_pic0=self.chk_logo_pic0.isChecked(),
             )
             self._set_busy(True, label="Artwork 4K BC7...")
 
@@ -2815,6 +2928,104 @@ def _build_qt_classes() -> Any:
             self._worker.failed.connect(self._on_task_failed)
             self._worker.start()
 
+        def _on_detect_installed(self, *, silent: bool = False) -> None:
+            if self._is_busy():
+                return
+            host = self.ip_edit.text().strip()
+            if not host:
+                if not silent:
+                    self._select_page(3)
+                    QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_ip"])
+                return
+            port = int(self.port_spin.value())
+            self._set_busy(True, label=f"Detect {TITLE_ID}...")
+
+            def _do_detect(emit: Callable[[int, str], None]) -> InstalledTitleInfo | None:
+                emit(40, f"[ps5] Scanning PS5 drives for {TITLE_ID}...")
+                return detect_installed_title(host, port)
+
+            def _done(info: InstalledTitleInfo | None) -> None:
+                self._set_busy(False)
+                self._installed_info = info
+                if info is not None:
+                    self._storage_root = info.storage_root
+                    idx = self.storage_combo.findData(self._storage_root)
+                    if idx >= 0:
+                        self.storage_combo.setCurrentIndex(idx)
+                    self._log(
+                        f"[ps5] Auto-detected existing {info.title_id} at {info.title_root} "
+                        f"(appmeta={'yes' if info.has_appmeta else 'no'}, ffpkg={'yes' if info.has_ffpkg else 'no'})."
+                    )
+                elif not silent:
+                    self._log(f"[ps5] {TITLE_ID} not found on connected PS5 drives.")
+                self._apply_lang()
+                self._refresh_tree()
+
+            self._worker = TaskWorker(_do_detect)
+            self._worker.progress.connect(self._on_progress)
+            self._worker.finished_ok.connect(_done)
+            self._worker.failed.connect(self._on_task_failed)
+            self._worker.start()
+
+        def _on_push_art_to_ps5(self) -> None:
+            self._push_incremental_update(update_eboot=False, update_artwork=True, update_ini=False)
+
+        def _on_push_update(self) -> None:
+            self._push_incremental_update(
+                update_eboot=self.chk_upd_eboot.isChecked(),
+                update_artwork=self.chk_upd_art.isChecked(),
+                update_ini=self.chk_upd_ini.isChecked(),
+            )
+
+        def _push_incremental_update(
+            self,
+            *,
+            update_eboot: bool,
+            update_artwork: bool,
+            update_ini: bool,
+        ) -> None:
+            if self._is_busy():
+                return
+            host = self.ip_edit.text().strip()
+            dry_run = self.chk_dry_run.isChecked()
+            if not dry_run and not host:
+                self._select_page(3)
+                QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_ip"])
+                return
+            title_dir = Path(self.out_edit.text().strip() or str(default_title_dir()))
+            port = int(self.port_spin.value())
+            storage_root = (
+                self._installed_info.storage_root if self._installed_info is not None else self._storage_root
+            )
+            self._set_busy(True, label=f"Update {TITLE_ID}...")
+
+            def _do_upd(emit: Callable[[int, str], None]) -> Any:
+                target_root = storage_root
+                if not dry_run and self._installed_info is None:
+                    emit(15, f"[ps5] Auto-detecting {TITLE_ID} on {host}:{port}...")
+                    detected = detect_installed_title(host, port)
+                    if detected is not None:
+                        target_root = detected.storage_root
+                        emit(30, f"[ps5] Found {TITLE_ID} at {detected.title_root} — sending incremental update...")
+                return deploy_title_update(
+                    host,
+                    port,
+                    title_dir,
+                    storage_root=target_root,
+                    update_eboot=update_eboot,
+                    update_artwork=update_artwork,
+                    update_ini=update_ini,
+                    sync_appmeta=True,
+                    dry_run=dry_run,
+                    progress_cb=lambda m: emit(65, m),
+                )
+
+            self._worker = TaskWorker(_do_upd)
+            self._worker.progress.connect(self._on_progress)
+            self._worker.finished_ok.connect(self._on_deploy_done)
+            self._worker.failed.connect(self._on_task_failed)
+            self._worker.start()
+
         def _on_deploy_done(self, res: Any) -> None:
             self._set_busy(False)
             self._log(
@@ -2832,7 +3043,7 @@ def _build_qt_classes() -> Any:
                 return
             cover_txt = self.cover_edit.text().strip()
             logo_txt = self.logo_edit.text().strip()
-            if not (cover_txt and Path(cover_txt).is_file() and logo_txt and Path(logo_txt).is_file()):
+            if not (cover_txt and Path(cover_txt).is_file()):
                 self._select_page(1)
                 self._log(f"[warn] {UI_STRINGS[self._lang]['err_need_cover_logo']}")
                 QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_need_cover_logo"])
@@ -2852,7 +3063,12 @@ def _build_qt_classes() -> Any:
             layout = str(self.layout_combo.currentData() or "western")
             use_ffpkg = self.chk_ffpkg.isChecked()
             include_shaders = self.chk_pretranslate.isChecked()
-            artwork_opts = ArtworkOptions(cover_image=Path(cover_txt), logo_image=Path(logo_txt))
+            artwork_opts = ArtworkOptions(
+                cover_image=Path(cover_txt),
+                logo_image=Path(logo_txt) if (logo_txt and Path(logo_txt).is_file()) else None,
+                overlay_logo_on_icon=self.chk_logo_icon.isChecked(),
+                overlay_logo_on_pic0=self.chk_logo_pic0.isChecked(),
+            )
             self._set_busy(True, label="PS5 Build...")
 
             def _do_build(emit: Callable[[int, str], None]) -> Any:

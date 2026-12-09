@@ -67,10 +67,17 @@ ALWAYS_UPLOAD_NAMES: frozenset[str] = frozenset(
 )
 SIZE_SKIP_MIN_BYTES = 65536  # 64 KiB
 
+APPMETA_TITLE_ROOT = f"/user/appmeta/{TITLE_ID}"
+
 TITLE_ARTWORK_PATHS: frozenset[str] = frozenset(
-    f"{root}/homebrew/{TITLE_ID}/sce_sys/{name}"
-    for root in SUPPORTED_STORAGE_ROOTS
-    for name in ("icon0.png", "pic0.dds", "pic1.dds")
+    (
+        *(
+            f"{root}/homebrew/{TITLE_ID}/sce_sys/{name}"
+            for root in SUPPORTED_STORAGE_ROOTS
+            for name in ("icon0.png", "pic0.dds", "pic1.dds")
+        ),
+        *(f"{APPMETA_TITLE_ROOT}/{name}" for name in ("icon0.png", "pic0.dds", "pic1.dds")),
+    )
 )
 RUNTIME_BUILD_PATHS: frozenset[str] = frozenset(
     f"{root}/homebrew/{TITLE_ID}/eboot.bin" for root in SUPPORTED_STORAGE_ROOTS
@@ -131,10 +138,13 @@ def planned_dirs_for_storage(storage_root: str | None = "/data") -> tuple[str, .
     )
 
 
-ALLOWED_REMOTE_PREFIXES: tuple[str, ...] = tuple(
-    prefix
-    for root in SUPPORTED_STORAGE_ROOTS
-    for prefix in storage_paths(root)
+ALLOWED_REMOTE_PREFIXES: tuple[str, ...] = (
+    *(
+        prefix
+        for root in SUPPORTED_STORAGE_ROOTS
+        for prefix in storage_paths(root)
+    ),
+    APPMETA_TITLE_ROOT,
 )
 ALLOWED_FFPKG_PATHS: tuple[str, ...] = tuple(
     f"{root}/homebrew/{TITLE_ID}.ffpkg" for root in SUPPORTED_STORAGE_ROOTS
@@ -227,6 +237,183 @@ class DeployResult:
     skipped: list[str] = field(default_factory=list)
     dirs: list[str] = field(default_factory=list)
     dry_run: bool = False
+
+
+@dataclass(frozen=True)
+class InstalledTitleInfo:
+    """Detected installation state of *TITLE_ID* on a connected PS5 over passive FTP."""
+
+    title_id: str
+    storage_root: str
+    title_root: str
+    data_root: str
+    has_eboot: bool
+    has_param_json: bool
+    has_appmeta: bool
+    has_ffpkg: bool
+    eboot_size: int | None = None
+
+
+def _ftp_size_quiet(ftp: Any, path: str) -> int | None:
+    try:
+        sz = ftp.size(path)
+        return int(sz) if sz is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def detect_installed_title(
+    host: str,
+    port: int = 2121,
+    *,
+    title_id: str = TITLE_ID,
+    storage_roots: tuple[str, ...] | list[str] | None = None,
+    timeout: float = 6.0,
+    ftp_factory: Callable[[], Any] | None = None,
+) -> InstalledTitleInfo | None:
+    """Auto-detect whether *title_id* is already installed on the PS5 over passive FTP.
+
+    Probes ``/mnt/ext1``, ``/data``, ``/mnt/ext0``, and ``/mnt/usb0`` for an existing
+    loose bundle (``<root>/homebrew/<TITLE_ID>/eboot.bin`` or ``sce_sys/param.json``)
+    or ``.ffpkg`` image, plus ``/user/appmeta/<TITLE_ID>/param.json``.
+    """
+    roots = tuple(storage_roots) if storage_roots is not None else ("/mnt/ext1", "/data", "/mnt/ext0", "/mnt/usb0")
+    ftp = ftp_factory() if ftp_factory is not None else ftplib.FTP()
+    ftp.connect(host.strip(), port, timeout=timeout)
+    ftp.login()
+    try:
+        ftp.set_pasv(True)
+        appmeta_param = _ftp_size_quiet(ftp, f"/user/appmeta/{title_id}/param.json")
+        has_appmeta = appmeta_param is not None
+        for root in roots:
+            norm_root = normalize_storage_root(root)
+            title_root = f"{norm_root}/homebrew/{title_id}"
+            data_root = f"{norm_root}/{DATA_SLUG}"
+            eboot_size = _ftp_size_quiet(ftp, f"{title_root}/eboot.bin")
+            param_size = _ftp_size_quiet(ftp, f"{title_root}/sce_sys/param.json")
+            ffpkg_size = _ftp_size_quiet(ftp, f"{norm_root}/homebrew/{title_id}.ffpkg")
+            if eboot_size is not None or param_size is not None or ffpkg_size is not None:
+                return InstalledTitleInfo(
+                    title_id=title_id,
+                    storage_root=norm_root,
+                    title_root=title_root,
+                    data_root=data_root,
+                    has_eboot=eboot_size is not None,
+                    has_param_json=param_size is not None,
+                    has_appmeta=has_appmeta,
+                    has_ffpkg=ffpkg_size is not None,
+                    eboot_size=eboot_size,
+                )
+        return None
+    finally:
+        try:
+            ftp.quit()
+        except Exception:  # noqa: BLE001
+            ftp.close()
+
+
+def deploy_title_update(
+    host: str,
+    port: int = 2121,
+    title_dir: Path = DEFAULT_TITLE_DIR,
+    *,
+    storage_root: str = "/mnt/ext1",
+    update_eboot: bool = True,
+    update_artwork: bool = True,
+    update_ini: bool = False,
+    port_ini: Path | None = None,
+    sync_appmeta: bool = True,
+    dry_run: bool = False,
+    ftp_factory: Callable[[], Any] | None = None,
+    progress_cb: Callable[[str], None] | None = None,
+) -> DeployResult:
+    """Fast incremental FTP update for an already-installed *TITLE_ID* on PS5.
+
+    Updates only the requested components (``eboot.bin``, ``sce_sys/`` artwork + ``param.json``
+    mirrored to ``/user/appmeta/<TITLE_ID>/``, and/or ``<INI_NAME>``) without re-uploading
+    multi-GB RomFS/shader packs or touching ``saves/``.
+    """
+    resolved_storage = normalize_storage_root(storage_root)
+    title_root, data_root = storage_paths(resolved_storage)
+    resolved_title = Path(title_dir)
+    sce_sys = resolved_title / "sce_sys"
+
+    dirs: list[str] = [
+        assert_safe_remote(title_root),
+        assert_safe_remote(f"{title_root}/sce_sys"),
+    ]
+    plan: list[tuple[Path, str]] = []
+
+    if update_eboot:
+        eboot = resolved_title / "eboot.bin"
+        if eboot.is_file():
+            plan.append((eboot, _assert_writable_remote(f"{title_root}/eboot.bin")))
+        libc = resolved_title / "sce_module" / "libc.prx"
+        if libc.is_file():
+            dirs.append(assert_safe_remote(f"{title_root}/sce_module"))
+            plan.append((libc, _assert_writable_remote(f"{title_root}/sce_module/libc.prx")))
+
+    art_files: list[tuple[Path, str]] = []
+    if update_artwork:
+        for fn in ("icon0.png", "pic0.dds", "pic1.dds"):
+            p = sce_sys / fn
+            if p.is_file():
+                art_files.append((p, fn))
+                plan.append((p, _assert_writable_remote(f"{title_root}/sce_sys/{fn}")))
+        param_p = sce_sys / "param.json"
+        if param_p.is_file():
+            art_files.append((param_p, "param.json"))
+            plan.append((param_p, _assert_writable_remote(f"{title_root}/sce_sys/param.json")))
+        if sync_appmeta and art_files:
+            dirs.append(assert_safe_remote(APPMETA_TITLE_ROOT))
+            for local_p, fn in art_files:
+                plan.append((local_p, _assert_writable_remote(f"{APPMETA_TITLE_ROOT}/{fn}")))
+
+    if update_ini:
+        ini_src = port_ini if (port_ini is not None and Path(port_ini).is_file()) else (resolved_title / INI_NAME)
+        if ini_src.is_file():
+            dirs.append(assert_safe_remote(data_root))
+            plan.append((ini_src, _assert_writable_remote(f"{data_root}/{INI_NAME}")))
+
+    dedup_dirs = list(dict.fromkeys(dirs))
+    if dry_run:
+        return DeployResult(
+            uploaded=[remote for _, remote in plan],
+            skipped=[],
+            dirs=dedup_dirs,
+            dry_run=True,
+        )
+
+    if not host or not host.strip():
+        raise ValueError("PS5 host is required when dry_run is False")
+
+    def _log(msg: str) -> None:
+        if progress_cb is not None:
+            progress_cb(msg)
+
+    has_dds = (sce_sys / "pic0.dds").is_file() and (sce_sys / "pic1.dds").is_file()
+    uploaded: list[str] = []
+    with PortFullFtpDeployer(host=host.strip(), port=port, ftp_factory=ftp_factory) as deployer:
+        for d in dedup_dirs:
+            if d == APPMETA_TITLE_ROOT:
+                try:
+                    deployer.mkdir_p(d)
+                except Exception:  # noqa: BLE001
+                    continue
+            else:
+                deployer.mkdir_p(d)
+                deployer.chmod_777(d)
+        if update_artwork and has_dds:
+            for stale in ("pic0.png", "pic1.png"):
+                deployer.delete_quiet(f"{title_root}/sce_sys/{stale}")
+                if sync_appmeta:
+                    deployer.delete_quiet(f"{APPMETA_TITLE_ROOT}/{stale}")
+        for local_path, remote_path in plan:
+            sz = local_path.stat().st_size
+            _log(f"update ({sz:,} B): {remote_path}")
+            uploaded.append(deployer.upload_file(local_path, remote_path, blocksize=1024 * 1024))
+
+    return DeployResult(uploaded=uploaded, skipped=[], dirs=dedup_dirs, dry_run=False)
 
 
 def assert_safe_remote(remote_path: str) -> str:

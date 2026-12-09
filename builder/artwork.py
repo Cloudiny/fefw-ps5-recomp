@@ -19,6 +19,8 @@ class ArtworkOptions:
 
     cover_image: Path | None = None
     logo_image: Path | None = None
+    overlay_logo_on_icon: bool = False  # Opt-in only: prevents logo clashing over cover art
+    overlay_logo_on_pic0: bool = False  # Opt-in only: PS5 Home draws its own title above Play
     fit_mode: str = "cover"          # "cover" (fill/crop) or "contain" (blurred backdrop + fit)
     cover_zoom: float = 1.0          # 1.0 .. 2.5
     cover_offset_x: float = 0.0      # -0.5 .. +0.5
@@ -363,7 +365,7 @@ def compose_custom_artwork(out_dir: Path, options: ArtworkOptions) -> dict[str, 
             canvas = Image.open(io.BytesIO(_render_with_pillow(width, height, filename))).convert("RGBA")
 
         if logo_im is not None:
-            if filename == "icon0.png":
+            if filename == "icon0.png" and options.overlay_logo_on_icon:
                 _overlay_logo(
                     canvas,
                     logo_im,
@@ -372,7 +374,7 @@ def compose_custom_artwork(out_dir: Path, options: ArtworkOptions) -> dict[str, 
                     offset_y=options.logo_offset_y,
                     add_bottom_vignette=True,
                 )
-            elif filename == "pic0.png":
+            elif filename == "pic0.png" and options.overlay_logo_on_pic0:
                 # 16:9 hero banner: place logo cleanly in lower-left / adjusted offset.
                 pic_ox = options.logo_offset_x if options.logo_offset_x != 0.0 else -0.26
                 pic_oy = options.logo_offset_y if options.logo_offset_y != 0.30 else 0.28

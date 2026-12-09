@@ -11,7 +11,7 @@
   "default_res": "2560x1440",
   "default_fps_cap": 60,
   "default_hud_pos": "top_right",
-  "supports_framegen": true,
+  "supports_framegen": false,
   "data_slug": "fefw-ps5",
   "ini_name": "fefw.ini",
   "runtime_lib": "libfefwrt_ps5.a",
