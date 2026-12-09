@@ -23,6 +23,7 @@
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
 #include "nxrt/nvn.h"
+#include "nxrt/nvn_backend.h"
 #include "nxrt/platform.h"
 #include "nxrt/services_api.h"
 #include "fps_stats.h"
@@ -38,8 +39,10 @@
 #include <vector>
 
 #ifdef __PROSPERO__
+#include <pthread.h>
 extern "C" {
 extern int32_t sceSystemServiceLoadExec(const char *path, const char *const argv[]);
+extern int32_t sceKernelUsleep(uint32_t microseconds);
 extern void fefw_ps5_install_sig_handlers(void);
 extern void fefw_ps5_frame_heartbeat(void);
 }
@@ -152,6 +155,12 @@ struct Overlay::Impl {
     std::string status_msg;
 
     /* Native DualSense On-Screen Keyboard (swkbdui) */
+    Overlay *owner = nullptr;
+    std::atomic<bool> kbd_pump_stop{false};
+#ifdef __PROSPERO__
+    pthread_t kbd_pump_thread{};
+    bool kbd_pump_started = false;
+#endif
     uint64_t kbd_id = 0;
     nxrt::services::swkbdui::Request kbd_req{};
     std::string kbd_text;
@@ -515,8 +524,40 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
         return nullptr;
     }
     s.backend_ready = true;
+    s.owner = o.get();
 #ifdef __PROSPERO__
     fefw_ps5_install_sig_handlers();
+    auto pump_fn = [](void *arg) -> void * {
+        Impl *st = static_cast<Impl *>(arg);
+        while (!st->kbd_pump_stop.load(std::memory_order_acquire)) {
+            if (nxrt::services::swkbdui::pending(nullptr) != 0) {
+                platform::GamepadRaw raw{};
+                if (platform::gamepad_poll(1, &raw)) {
+                    uint64_t b = 0;
+                    if (raw.buttons & (1u << 0))  b |= hid::btn(hid::kBtnA);     /* Cross -> Confirm key */
+                    if (raw.buttons & (1u << 1))  b |= hid::btn(hid::kBtnB);     /* Circle -> Cancel */
+                    if (raw.buttons & (1u << 2))  b |= hid::btn(hid::kBtnY);     /* Square -> Backspace */
+                    if (raw.buttons & (1u << 3))  b |= hid::btn(hid::kBtnX);     /* Triangle -> Shift */
+                    if (raw.buttons & (1u << 6))  b |= hid::btn(hid::kBtnPlus);  /* Options -> OK */
+                    if (raw.buttons & (1u << 11)) b |= hid::btn(hid::kBtnUp);
+                    if (raw.buttons & (1u << 12)) b |= hid::btn(hid::kBtnDown);
+                    if (raw.buttons & (1u << 13)) b |= hid::btn(hid::kBtnLeft);
+                    if (raw.buttons & (1u << 14)) b |= hid::btn(hid::kBtnRight);
+                    const int lx = static_cast<int>(raw.axes[0]);
+                    const int ly = -static_cast<int>(raw.axes[1]);
+                    if (st->owner) (void)st->owner->set_keyboard_pad(b, lx, ly);
+                }
+                nxrt::nvn::present_last_frame_again();
+                sceKernelUsleep(16666u);
+            } else {
+                sceKernelUsleep(50000u);
+            }
+        }
+        return nullptr;
+    };
+    if (pthread_create(&s.kbd_pump_thread, nullptr, +pump_fn, &s) == 0) {
+        s.kbd_pump_started = true;
+    }
 #endif
     NXLOG_I(kTag, "PS5 overlay ready (FEFW slate/gold theme, 5-position FPS HUD=%s)", kHudPosNames[s.hud_pos]);
     return o;
@@ -524,6 +565,13 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
 
 Overlay::~Overlay() {
     if (!impl_) return;
+    impl_->kbd_pump_stop.store(true, std::memory_order_release);
+#ifdef __PROSPERO__
+    if (impl_->kbd_pump_started) {
+        pthread_join(impl_->kbd_pump_thread, nullptr);
+        impl_->kbd_pump_started = false;
+    }
+#endif
     if (impl_->ctx.device) impl_->ctx.device->wait_idle();
     if (impl_->backend_ready) ImGui_ImplVulkan_Shutdown();
     if (impl_->imgui) ImGui::DestroyContext(impl_->imgui);
