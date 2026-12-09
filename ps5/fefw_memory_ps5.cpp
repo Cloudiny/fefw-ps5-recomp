@@ -412,7 +412,18 @@ bool is_mapped(uint64_t addr, uint64_t size) {
             }
         }
     }
-    return false;
+    /* 3. Check VM map table (svcMapSharedMemory / svcMapTransferMemory / svcMapPhysicalMemory, e.g. HID shm) */
+    {
+        uint64_t cur = addr;
+        while (cur < end) {
+            VmInfo v = vm_query(cur);
+            if (v.state == kMemFree || v.size == 0) return false;
+            uint64_t next = v.addr + v.size;
+            if (next <= cur) return false;
+            cur = next;
+        }
+        return true;
+    }
 }
 
 void kernel_mark_pinned(uint64_t, uint64_t) {}

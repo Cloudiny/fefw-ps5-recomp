@@ -140,8 +140,8 @@ struct Overlay::Impl {
 
     /* PS5-scoped settings */
     int hud_pos = 1;       /* 0=Off, 1=Top-Left, 2=Top-Center, 3=Top-Right, 4=Bottom-Left, 5=Bottom-Right */
-    int res_idx = 1;       /* 0=720P, 1=1080P, 2=1440P EXP, 3=4K EXP */
-    int fps_idx = 0;       /* 0=30, 1=60, 2=Uncapped */
+    int res_idx = 2;       /* 0=720P, 1=1080P, 2=1440P, 3=4K */
+    int fps_idx = 1;       /* 0=30, 1=60, 2=Uncapped */
     int audio_vol = 100;   /* 0..100 % */
     bool show_frametime = true;
     int selected_row = 0;
@@ -222,19 +222,25 @@ struct Overlay::Impl {
             ImGui::TextColored(gold, "DISPLAY & PERFORMANCE");
             ImGui::Separator();
 
+            static constexpr const char *kRenderDims[4] = {"1280x720", "1920x1080", "2560x1440", "3840x2160"};
             if (ImGui::Combo("Resolution", &res_idx, kResNames, 4)) {
-                status_msg = (res_idx >= 2) ? "Experimental resolution applies after restart." : "Resolution updated.";
+                (void)config_write("fefw", "render", kRenderDims[std::clamp(res_idx, 0, 3)]);
+                status_msg = "Saved to ObeliskChamber.ini (applies on restart).";
             }
             if (ImGui::Combo("Frame Rate Target", &fps_idx, kFpsLabels, 3)) {
                 if (ctx.limiter) ctx.limiter->set_target_fps(kFpsTargets[fps_idx]);
-                status_msg = "Frame rate target updated.";
+                (void)config_write("fefw", "fps60", fps_idx == 1 ? "true" : "false");
+                (void)config_write("fefw", "fps120", fps_idx == 2 ? "true" : "false");
+                status_msg = "Frame rate target updated & saved.";
             }
 
             ImGui::Spacing();
             ImGui::TextColored(gold, "FPS HUD");
             ImGui::Separator();
 
-            ImGui::Combo("FPS HUD Position", &hud_pos, kHudPosNames, 6);
+            if (ImGui::Combo("FPS HUD Position", &hud_pos, kHudPosNames, 6)) {
+                (void)config_write("ps5", "fps_hud_pos", std::to_string(hud_pos));
+            }
             ImGui::Checkbox("Show Frame Time (ms)", &show_frametime);
 
             ImGui::Spacing();
@@ -280,6 +286,16 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
     s.ctx = ctx;
     s.color_format = ctx.renderer->format();
     s.hud_pos = static_cast<int>(std::clamp<int64_t>(config_get_int("ps5", "fps_hud_pos", 1), 0, 5));
+    {
+        const std::string ren = config_get_str("fefw", "render", "2560x1440");
+        if (ren.find("720") != std::string::npos) s.res_idx = 0;
+        else if (ren.find("1080") != std::string::npos) s.res_idx = 1;
+        else if (ren.find("2160") != std::string::npos) s.res_idx = 3;
+        else s.res_idx = 2; /* 1440P default */
+        if (config_get_bool("fefw", "fps120", false) || config_get_bool("fefw", "fps240", false)) s.fps_idx = 2;
+        else if (config_get_bool("fefw", "fps60", true)) s.fps_idx = 1;
+        else s.fps_idx = 0;
+    }
 
     IMGUI_CHECKVERSION();
     s.imgui = ImGui::CreateContext();
