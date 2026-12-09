@@ -928,8 +928,18 @@ static inline _WIN32_CV_IMPL *_win32_cv_get(CONDITION_VARIABLE *cv) {
 }
 
 static inline void InitializeConditionVariable(CONDITION_VARIABLE *cv) { __atomic_store_n(&cv->Ptr, NULL, __ATOMIC_RELEASE); }
-static inline void WakeConditionVariable(CONDITION_VARIABLE *cv) { pthread_cond_signal(&_win32_cv_get(cv)->cv); }
-static inline void WakeAllConditionVariable(CONDITION_VARIABLE *cv) { pthread_cond_broadcast(&_win32_cv_get(cv)->cv); }
+static inline void WakeConditionVariable(CONDITION_VARIABLE *cv) {
+    _WIN32_CV_IMPL *impl = _win32_cv_get(cv);
+    pthread_mutex_lock(&impl->aux_mtx);
+    pthread_cond_signal(&impl->cv);
+    pthread_mutex_unlock(&impl->aux_mtx);
+}
+static inline void WakeAllConditionVariable(CONDITION_VARIABLE *cv) {
+    _WIN32_CV_IMPL *impl = _win32_cv_get(cv);
+    pthread_mutex_lock(&impl->aux_mtx);
+    pthread_cond_broadcast(&impl->cv);
+    pthread_mutex_unlock(&impl->aux_mtx);
+}
 
 static inline BOOL SleepConditionVariableCS(CONDITION_VARIABLE *cv, CRITICAL_SECTION *cs, DWORD dwMilliseconds) {
     _WIN32_CV_IMPL *impl = _win32_cv_get(cv);

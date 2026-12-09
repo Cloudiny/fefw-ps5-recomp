@@ -411,14 +411,11 @@ void Overlay::apply_window_pending() {}
 
 void Overlay::set_counter(const CounterConfig &c) {
     if (!impl_) return;
+    /* Ignore upstream PC default show=false; PS5 HUD position is owned by [ps5] fps_hud_pos and the PS5 Menu. */
+    if (!c.show) return;
     std::lock_guard lk(impl_->mu);
-    if (!c.show) {
-        impl_->hud_pos = 0;
-    } else {
-        /* Map upstream 0..3 corners into our 5-position HUD */
-        static constexpr int kMap[4] = {1, 3, 4, 5};
-        impl_->hud_pos = kMap[std::clamp(c.corner, 0, 3)];
-    }
+    static constexpr int kMap[4] = {1, 3, 4, 5};
+    impl_->hud_pos = kMap[std::clamp(c.corner, 0, 3)];
     impl_->show_frametime = (c.detail >= 1);
 }
 
@@ -457,22 +454,28 @@ void Overlay::draw(const FrameInfo &f) {
     ImDrawData *dd = ImGui::GetDrawData();
     if (!dd || dd->TotalVtxCount == 0) return;
 
-    VkRenderingAttachmentInfoKHR att = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR};
+    VkRenderingAttachmentInfo att = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     att.imageView = f.view;
     att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
-    VkRenderingInfoKHR ri = {VK_STRUCTURE_TYPE_RENDERING_INFO_KHR};
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
     ri.renderArea = {{0, 0}, f.extent};
     ri.layerCount = 1;
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &att;
 
-    vkCmdBeginRenderingKHR(f.cmd, &ri);
+    vkCmdBeginRendering(f.cmd, &ri);
     ImGui_ImplVulkan_RenderDrawData(dd, f.cmd);
-    vkCmdEndRenderingKHR(f.cmd);
-    s.drawn.fetch_add(1, std::memory_order_relaxed);
+    vkCmdEndRendering(f.cmd);
+    const uint64_t n = s.drawn.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n == 1 || (n % 60) == 0) {
+        NXLOG_I(kTag, "LIVE FRAME #%llu (%.1f FPS, %.1f ms, %ux%u, hud=%s)",
+                static_cast<unsigned long long>(n), s.fps_ema, s.ms_ema,
+                f.extent.width, f.extent.height, kHudPosNames[std::clamp(s.hud_pos, 0, 5)]);
+        nxrt::log_flush();
+    }
 }
 
 void Overlay::install_on_renderer() {

@@ -522,11 +522,11 @@ bool heap_lazy_fault(uint64_t addr) {
     const uint64_t u = (addr - kHeapBase) / kGran;
     if (u >= g_heap_phys.size()) return false;
     if (g_heap_phys[u] >= 0) {
-        /* Concurrent first-touch race on the same 64 KiB unit (another thread just mapped it). */
-        static thread_local uint64_t t_last_addr = 0;
-        static thread_local int t_repeat = 0;
-        if (addr == t_last_addr && ++t_repeat > 4) return false;
-        if (addr != t_last_addr) { t_last_addr = addr; t_repeat = 0; }
+        /* Concurrent first-touch race on the same 64 KiB unit (NO thread_local: -femulated-tls deadlocks in signal handlers!). */
+        static uint64_t s_last_addr = 0;
+        static int s_repeat = 0;
+        if (addr == s_last_addr && ++s_repeat > 16) return false;
+        if (addr != s_last_addr) { s_last_addr = addr; s_repeat = 0; }
         if (g_heap_cls[p] == 3) {
 #ifdef __PROSPERO__
             sceKernelMprotect(reinterpret_cast<void *>(kHeapBase + u * kGran), kGran,
