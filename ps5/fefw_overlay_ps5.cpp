@@ -255,7 +255,9 @@ struct Overlay::Impl {
 
             static constexpr const char *kRenderDims[4] = {"1280x720", "1920x1080", "2560x1440", "3840x2160"};
             if (ImGui::Combo("Resolution", &res_idx, kResNames, 4)) {
-                (void)config_write("fefw", "render", kRenderDims[std::clamp(res_idx, 0, 3)]);
+                const char *dim = kRenderDims[std::clamp(res_idx, 0, 3)];
+                (void)config_write("fefw", "output", dim);
+                (void)config_write("fefw", "render", dim);
                 status_msg = "Saved to ObeliskChamber.ini (applies on restart).";
             }
             if (ImGui::Combo("Frame Rate Target", &fps_idx, kFpsLabels, 3)) {
@@ -318,11 +320,11 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
     s.color_format = ctx.renderer->format();
     s.hud_pos = static_cast<int>(std::clamp<int64_t>(config_get_int("ps5", "fps_hud_pos", 1), 0, 5));
     {
-        const std::string ren = config_get_str("fefw", "render", "2560x1440");
+        const std::string ren = config_get_str("fefw", "render", "3840x2160");
         if (ren.find("720") != std::string::npos) s.res_idx = 0;
         else if (ren.find("1080") != std::string::npos) s.res_idx = 1;
-        else if (ren.find("2160") != std::string::npos) s.res_idx = 3;
-        else s.res_idx = 2; /* 1440P default */
+        else if (ren.find("1440") != std::string::npos) s.res_idx = 2;
+        else s.res_idx = 3; /* 4K default */
         if (config_get_bool("fefw", "fps120", false) || config_get_bool("fefw", "fps240", false)) s.fps_idx = 2;
         else if (config_get_bool("fefw", "fps60", true)) s.fps_idx = 1;
         else s.fps_idx = 0;
