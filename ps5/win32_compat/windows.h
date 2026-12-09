@@ -766,7 +766,24 @@ static inline HANDLE OpenThread(DWORD acc, BOOL inh, DWORD tid) { (void)acc; (vo
 static inline DWORD SuspendThread(HANDLE h) { (void)h; return 0; }
 static inline DWORD ResumeThread(HANDLE h) { (void)h; return 0; }
 static inline BOOL GetThreadContext(HANDLE h, PCONTEXT ctx) { (void)h; if (ctx) memset(ctx, 0, sizeof(*ctx)); return FALSE; }
-static inline BOOL CloseHandle(HANDLE h) { (void)h; return TRUE; }
+#define _W32_FD_TAG 0x4644000000000000ULL /* 'FD' << 48: distinguishes file handles from pthread/event handles */
+static inline HANDLE _w32_make_fd_handle(int fd) {
+    return (fd < 0) ? INVALID_HANDLE_VALUE : (HANDLE)(uintptr_t)(_W32_FD_TAG | (uint64_t)(uint32_t)fd);
+}
+static inline int _w32_handle_to_fd(HANDLE h) {
+    uintptr_t u = (uintptr_t)h;
+    if ((u & 0xFFFF000000000000ULL) == _W32_FD_TAG) return (int)(uint32_t)(u & 0xFFFFFFFFULL);
+    if (u <= 2u) return (int)u; /* stdin/stdout/stderr from GetStdHandle */
+    return -1;
+}
+static inline BOOL CloseHandle(HANDLE h) {
+    uintptr_t u = (uintptr_t)h;
+    if ((u & 0xFFFF000000000000ULL) == _W32_FD_TAG) {
+        int fd = (int)(uint32_t)(u & 0xFFFFFFFFULL);
+        return (fd >= 0 && close(fd) == 0) ? TRUE : FALSE;
+    }
+    return TRUE;
+}
 
 /* ---- VirtualAlloc / VirtualFree / VirtualProtect (host fallback; guest uses fefw_memory_ps5.cpp) ---- */
 static inline int _win32_prot_to_posix(DWORD p) {
@@ -981,8 +998,20 @@ static inline BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *cv, SRWLOCK *sr
 }
 
 /* ---- Additional Win32 Process / Module / Timer / File Helpers ---- */
-static inline BOOL TerminateProcess(HANDLE h, UINT exitCode) { (void)h; _exit((int)exitCode); return TRUE; }
-static inline void ExitProcess(UINT exitCode) { _exit((int)exitCode); }
+static inline BOOL TerminateProcess(HANDLE h, UINT exitCode) {
+    (void)h;
+    void *ra = __builtin_return_address(0);
+    int fd = open("/mnt/ext1/fefw-ps5/logs/ps5_exit.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        char b[128];
+        int n = snprintf(b, sizeof(b), "[fefw-ps5] TerminateProcess(%u) caller=%p\n", exitCode, ra);
+        if (n > 0) (void)write(fd, b, (size_t)n);
+        close(fd);
+    }
+    _exit((int)exitCode);
+    return TRUE;
+}
+static inline void ExitProcess(UINT exitCode) { TerminateProcess(NULL, exitCode); }
 static inline BOOL DeleteFileA(LPCSTR path) {
     if (!path) return FALSE;
     char pbuf[2048];
@@ -1075,7 +1104,8 @@ static inline BOOL SetWaitableTimer(HANDLE h, const LARGE_INTEGER *due, LONG per
 }
 static inline DWORD WaitForSingleObject(HANDLE h, DWORD ms) { (void)h; if (ms && ms != INFINITE) Sleep(ms); return WAIT_OBJECT_0; }
 static inline BOOL ReadFile(HANDLE h, LPVOID buf, DWORD n, DWORD *nread, LPOVERLAPPED ov) {
-    int fd = (int)(intptr_t)h;
+    int fd = _w32_handle_to_fd(h);
+    if (fd < 0) return FALSE;
     ssize_t r;
     if (ov) {
         off_t off = (off_t)(((uint64_t)ov->OffsetHigh << 32) | (uint64_t)ov->Offset);
@@ -1088,7 +1118,8 @@ static inline BOOL ReadFile(HANDLE h, LPVOID buf, DWORD n, DWORD *nread, LPOVERL
     return TRUE;
 }
 static inline BOOL WriteFile(HANDLE h, LPCVOID buf, DWORD n, DWORD *nwritten, LPOVERLAPPED ov) {
-    int fd = (int)(intptr_t)h;
+    int fd = _w32_handle_to_fd(h);
+    if (fd < 0) return FALSE;
     ssize_t w;
     if (ov) {
         off_t off = (off_t)(((uint64_t)ov->OffsetHigh << 32) | (uint64_t)ov->Offset);
@@ -1137,7 +1168,7 @@ static inline HANDLE CreateFileA(LPCSTR path, DWORD acc, DWORD sh, PVOID sa, DWO
     else if (disp == OPEN_ALWAYS) oflags |= O_CREAT;
     else if (disp == CREATE_NEW) oflags |= O_CREAT | O_EXCL;
     int fd = open(pbuf, oflags, 0644);
-    return (fd < 0) ? INVALID_HANDLE_VALUE : (HANDLE)(intptr_t)fd;
+    return _w32_make_fd_handle(fd);
 }
 static inline DWORD GetModuleFileNameW(HMODULE h, LPWSTR buf, DWORD sz) {
     (void)h;
@@ -1179,11 +1210,12 @@ static inline void GetCurrentProcessorNumberEx(PPROCESSOR_NUMBER pn) {
     if (pn) { pn->Group = 0; pn->Number = 0; pn->Reserved = 0; }
 }
 static inline BOOL FlushFileBuffers(HANDLE h) {
-    int fd = (int)(intptr_t)h;
+    int fd = _w32_handle_to_fd(h);
     return (fd >= 0 && fsync(fd) == 0) ? TRUE : FALSE;
 }
 static inline BOOL SetFilePointerEx(HANDLE h, LARGE_INTEGER dist, LARGE_INTEGER *newPos, DWORD method) {
-    int fd = (int)(intptr_t)h;
+    int fd = _w32_handle_to_fd(h);
+    if (fd < 0) return FALSE;
     int whence = (method == FILE_CURRENT) ? SEEK_CUR : (method == FILE_END ? SEEK_END : SEEK_SET);
     off_t r = lseek(fd, (off_t)dist.QuadPart, whence);
     if (r == (off_t)-1) return FALSE;
@@ -1191,7 +1223,8 @@ static inline BOOL SetFilePointerEx(HANDLE h, LARGE_INTEGER dist, LARGE_INTEGER 
     return TRUE;
 }
 static inline BOOL GetFileSizeEx(HANDLE h, LARGE_INTEGER *sz) {
-    int fd = (int)(intptr_t)h;
+    int fd = _w32_handle_to_fd(h);
+    if (fd < 0) return FALSE;
     struct stat st;
     if (fstat(fd, &st) != 0) return FALSE;
     if (sz) sz->QuadPart = (LONGLONG)st.st_size;
@@ -1392,7 +1425,8 @@ static inline BOOL CopyFileA(LPCSTR src, LPCSTR dst, BOOL failIfExists) {
     return TRUE;
 }
 static inline BOOL SetEndOfFile(HANDLE h) {
-    int fd = (int)(intptr_t)h;
+    int fd = _w32_handle_to_fd(h);
+    if (fd < 0) return FALSE;
     off_t cur = lseek(fd, 0, SEEK_CUR);
     return (cur != (off_t)-1 && ftruncate(fd, cur) == 0) ? TRUE : FALSE;
 }
@@ -1403,10 +1437,27 @@ typedef struct _WIN32_THREAD_TRAMPOLINE {
     LPVOID arg;
 } _WIN32_THREAD_TRAMPOLINE;
 
+#include <signal.h>
 static inline void *_win32_thread_start(void *raw) {
     _WIN32_THREAD_TRAMPOLINE t = *(_WIN32_THREAD_TRAMPOLINE *)raw;
     free(raw);
+    void *alt = malloc(32768);
+    if (alt) {
+        stack_t ss;
+        ss.ss_sp = alt;
+        ss.ss_size = 32768;
+        ss.ss_flags = 0;
+        (void)sigaltstack(&ss, NULL);
+    }
     if (t.fn) (void)t.fn(t.arg);
+    if (alt) {
+        stack_t dis;
+        dis.ss_sp = NULL;
+        dis.ss_size = 0;
+        dis.ss_flags = SS_DISABLE;
+        (void)sigaltstack(&dis, NULL);
+        free(alt);
+    }
     return NULL;
 }
 
@@ -1421,7 +1472,7 @@ static inline HANDLE CreateThread(PVOID sa, SIZE_T stackSize, LPTHREAD_START_ROU
      * so spawning 40+ guest threads never exhausts PS5 Flexible Memory with ENOMEM.
      */
     const SIZE_T kMinStack = 512u * 1024u;
-    const SIZE_T kMaxStack = 2u * 1024u * 1024u;
+    const SIZE_T kMaxStack = 4u * 1024u * 1024u;
     SIZE_T eff = (stackSize == 0) ? kMaxStack : stackSize;
     if (eff < kMinStack) eff = kMinStack;
     if (eff > kMaxStack) eff = kMaxStack;

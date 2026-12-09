@@ -9,6 +9,7 @@
  *   - sceKernelReadTsc() monotonic nanosecond clock
  */
 #include "nxrt/platform.h"
+#include "nxrt/input.h"
 #include "nxrt/log.h"
 
 #define VK_NO_PROTOTYPES
@@ -99,6 +100,29 @@ uint64_t ticks_ns() {
 #endif
 }
 
+static bool g_pad_announced = false;
+static uint32_t g_prev_buttons = 0;
+
+static void announce_dualsense_if_needed(void) {
+    if (g_pad_announced || g_pad_handle < 0) return;
+    input::GamepadInfo info{};
+    info.id = 1;
+    std::snprintf(info.name, sizeof(info.name), "DualSense Wireless Controller");
+    info.kind = input::PadKind::PlayStation;
+    info.rumble = true;
+    info.gyro = g_motion_enabled;
+    input::gamepad_set_info(info);
+
+    input::Event e{};
+    e.type = input::EventType::GamepadAdded;
+    e.timestamp_ns = ticks_ns();
+    e.u.gamepad.id = 1;
+    input::queue_push(e);
+    g_pad_announced = true;
+    NXLOG_I(kTag, "DualSense registered with nxrt::input (id=1, kind=PlayStation, rumble=1, gyro=%d)",
+            g_motion_enabled ? 1 : 0);
+}
+
 bool init(const InitOptions &opt) {
     if (g_inited) return true;
 #ifdef __PROSPERO__
@@ -112,6 +136,7 @@ bool init(const InitOptions &opt) {
             if (g_pad_handle >= 0) {
                 g_motion_enabled = (scePadSetMotionSensorState(g_pad_handle, 1) == 0);
                 g_last_motion_retry_ns = ticks_ns();
+                announce_dualsense_if_needed();
             }
         }
     }
@@ -184,7 +209,7 @@ void set_text_input(bool) {}
 bool relative_mouse_is_raw() { return false; }
 
 bool gamepad_poll(uint32_t id, GamepadRaw *out) {
-    if (id != 0 || !out || g_pad_handle < 0) return false;
+    if ((id != 0 && id != 1) || !out || g_pad_handle < 0) return false;
 #ifdef __PROSPERO__
     Ps5PadData pd{};
     if (scePadReadState(g_pad_handle, &pd) != 0 || !pd.connected) return false;
@@ -225,7 +250,7 @@ bool gamepad_poll(uint32_t id, GamepadRaw *out) {
 }
 
 bool gamepad_sensors(uint32_t id, float accel[3], float gyro[3]) {
-    if (id != 0 || !accel || !gyro || g_pad_handle < 0 || !g_motion_enabled) return false;
+    if ((id != 0 && id != 1) || !accel || !gyro || g_pad_handle < 0 || !g_motion_enabled) return false;
 #ifdef __PROSPERO__
     Ps5PadData pd{};
     if (scePadReadState(g_pad_handle, &pd) != 0 || !pd.connected) return false;
@@ -242,7 +267,7 @@ bool gamepad_sensors(uint32_t id, float accel[3], float gyro[3]) {
 }
 
 bool gamepad_rumble(uint32_t id, uint16_t low, uint16_t high, uint32_t) {
-    if (id != 0 || g_pad_handle < 0) return false;
+    if ((id != 0 && id != 1) || g_pad_handle < 0) return false;
 #ifdef __PROSPERO__
     Ps5VibrationParam vp{ static_cast<uint8_t>(low >> 8), static_cast<uint8_t>(high >> 8) };
     return scePadSetVibration(g_pad_handle, &vp) == 0;
@@ -253,7 +278,30 @@ bool gamepad_rumble(uint32_t id, uint16_t low, uint16_t high, uint32_t) {
 }
 
 int pump_events(bool, int) {
+    int pushed = 0;
 #ifdef __PROSPERO__
+    announce_dualsense_if_needed();
+    GamepadRaw raw{};
+    if (g_pad_handle >= 0 && gamepad_poll(1, &raw)) {
+        uint32_t diff = raw.buttons ^ g_prev_buttons;
+        if (diff != 0) {
+            const uint64_t ts = ticks_ns();
+            for (int bit = 0; bit < 16; ++bit) {
+                if (diff & (1u << bit)) {
+                    input::Event e{};
+                    e.type = (raw.buttons & (1u << bit))
+                        ? input::EventType::GamepadButtonDown
+                        : input::EventType::GamepadButtonUp;
+                    e.timestamp_ns = ts;
+                    e.u.gpbutton.id = 1;
+                    e.u.gpbutton.button = static_cast<uint8_t>(bit);
+                    input::queue_push(e);
+                    ++pushed;
+                }
+            }
+            g_prev_buttons = raw.buttons;
+        }
+    }
     static uint64_t last_flag_check = 0;
     uint64_t now = ticks_ns();
     if (now - last_flag_check >= 250000000ULL) {
@@ -267,7 +315,7 @@ int pump_events(bool, int) {
         }
     }
 #endif
-    return 0;
+    return pushed;
 }
 bool quit_requested() { return g_quit.load(std::memory_order_acquire); }
 void clear_quit() { g_quit.store(false, std::memory_order_release); }

@@ -39,6 +39,7 @@
 #ifdef __PROSPERO__
 extern "C" {
 extern int32_t sceSystemServiceLoadExec(const char *path, const char *const argv[]);
+extern void fefw_ps5_install_sig_handlers(void);
 }
 #endif
 
@@ -323,6 +324,9 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
         return nullptr;
     }
     s.backend_ready = true;
+#ifdef __PROSPERO__
+    fefw_ps5_install_sig_handlers();
+#endif
     NXLOG_I(kTag, "PS5 overlay ready (FEFW slate/gold theme, 5-position FPS HUD=%s)", kHudPosNames[s.hud_pos]);
     return o;
 }

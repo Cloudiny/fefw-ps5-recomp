@@ -22,6 +22,7 @@
 #include "extras/win_display.h"
 #include "play/play_selftest.h"
 
+#include <exception>
 #include <volk.h>
 #include <SDL3/SDL.h>
 #include <zstd.h>
@@ -61,48 +62,98 @@ static void *fefw_ps5_exit_watcher(void *) {
     return nullptr;
 }
 
+static uint8_t g_ps5_sigaltstack_buf[65536] __attribute__((aligned(16)));
+static int g_ps5_crash_fd = -1;
+
 static void fefw_ps5_sig_handler(int sig, siginfo_t *si, void *uctx) {
     uint64_t addr = si ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(si->si_addr)) : 0;
     /* First try lazy heap demand-commit if fault is in guest heap */
     if ((sig == SIGSEGV || sig == SIGBUS) && addr && nxrt::mem::heap_lazy_fault(addr)) {
         return;
     }
-    uint64_t rip = 0, rsp = 0, rbp = 0;
+    int fd = g_ps5_crash_fd;
+    if (fd < 0) fd = open("/mnt/ext1/fefw-ps5/logs/ps5_crash.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        (void)write(fd, "[fefw-ps5] SIG_ENTER\n", 21);
+    }
+    uint64_t rip = 0, rsp = 0, rbp = 0, trapno = 0, err = 0;
+    int si_code = si ? si->si_code : 0;
     if (uctx) {
         ucontext_t *uc = reinterpret_cast<ucontext_t *>(uctx);
         rip = static_cast<uint64_t>(uc->uc_mcontext.mc_rip);
         rsp = static_cast<uint64_t>(uc->uc_mcontext.mc_rsp);
         rbp = static_cast<uint64_t>(uc->uc_mcontext.mc_rbp);
+        trapno = static_cast<uint64_t>(uc->uc_mcontext.mc_trapno);
+        err = static_cast<uint64_t>(uc->uc_mcontext.mc_err);
     }
-    char msg[768];
+    char msg[1024];
     int n = std::snprintf(
         msg, sizeof(msg),
-        "\n[fefw-ps5] FATAL SIGNAL %d addr=0x%llx rip=0x%llx (pie_off=0x%llx) rsp=0x%llx rbp=0x%llx\n",
-        sig,
+        "\n[fefw-ps5] FATAL SIGNAL %d (si_code=%d trap=%llu err=0x%llx) addr=0x%llx rip=0x%llx (pie_off=0x%llx) rsp=0x%llx rbp=0x%llx\n",
+        sig, si_code,
+        static_cast<unsigned long long>(trapno),
+        static_cast<unsigned long long>(err),
         static_cast<unsigned long long>(addr),
         static_cast<unsigned long long>(rip),
         static_cast<unsigned long long>(rip >= 0x400000ULL ? (rip - 0x400000ULL) : rip),
         static_cast<unsigned long long>(rsp),
         static_cast<unsigned long long>(rbp)
     );
-    if (rsp >= 0x10000ULL && n > 0 && static_cast<size_t>(n) < sizeof(msg)) {
-        const uint64_t *sp = reinterpret_cast<const uint64_t *>(static_cast<uintptr_t>(rsp));
-        for (int i = 0; i < 8 && static_cast<size_t>(n) + 64 < sizeof(msg); ++i) {
-            uint64_t v = sp[i];
-            uint64_t po = v >= 0x400000ULL ? (v - 0x400000ULL) : v;
-            n += std::snprintf(msg + n, sizeof(msg) - static_cast<size_t>(n),
-                               "  [rsp+%02d] = 0x%llx (pie_off=0x%llx)\n",
-                               i * 8, static_cast<unsigned long long>(v),
-                               static_cast<unsigned long long>(po));
-        }
-    }
-    int fd = open("/mnt/ext1/fefw-ps5/logs/ps5_crash.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
         if (n > 0) (void)write(fd, msg, static_cast<size_t>(n));
+        if (rip >= 0x400000ULL && rip < 0x8000000000ULL) {
+            const uint8_t *code = reinterpret_cast<const uint8_t *>(static_cast<uintptr_t>(rip));
+            char cbuf[128];
+            int cn = std::snprintf(cbuf, sizeof(cbuf),
+                "  bytes@rip: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                code[0], code[1], code[2], code[3], code[4], code[5], code[6], code[7],
+                code[8], code[9], code[10], code[11], code[12], code[13], code[14], code[15]);
+            if (cn > 0) (void)write(fd, cbuf, static_cast<size_t>(cn));
+        }
+        if (rsp >= 0x10000ULL) {
+            const uint64_t *sp = reinterpret_cast<const uint64_t *>(static_cast<uintptr_t>(rsp));
+            char sbuf[512];
+            int sn = 0;
+            for (int i = 0; i < 8 && static_cast<size_t>(sn) + 64 < sizeof(sbuf); ++i) {
+                uint64_t v = sp[i];
+                uint64_t po = v >= 0x400000ULL ? (v - 0x400000ULL) : v;
+                sn += std::snprintf(sbuf + sn, sizeof(sbuf) - static_cast<size_t>(sn),
+                                    "  [rsp+%02d] = 0x%llx (pie_off=0x%llx)\n",
+                                    i * 8, static_cast<unsigned long long>(v),
+                                    static_cast<unsigned long long>(po));
+            }
+            if (sn > 0) (void)write(fd, sbuf, static_cast<size_t>(sn));
+        }
         close(fd);
     }
     (void)sceKernelDebugOutText(0, msg);
     _exit(128 + sig);
+}
+
+extern "C" void fefw_ps5_install_sig_handlers(void) {
+    stack_t ss{};
+    ss.ss_sp = g_ps5_sigaltstack_buf;
+    ss.ss_size = sizeof(g_ps5_sigaltstack_buf);
+    ss.ss_flags = 0;
+    int r_alt = sigaltstack(&ss, nullptr);
+    struct sigaction sa{};
+    sa.sa_sigaction = fefw_ps5_sig_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    int r_segv = sigaction(SIGSEGV, &sa, nullptr);
+    int r_bus  = sigaction(SIGBUS, &sa, nullptr);
+    int r_ill  = sigaction(SIGILL, &sa, nullptr);
+    int r_abrt = sigaction(SIGABRT, &sa, nullptr);
+    int r_fpe  = sigaction(SIGFPE, &sa, nullptr);
+    int r_trap = sigaction(SIGTRAP, &sa, nullptr);
+    int r_sys  = sigaction(SIGSYS, &sa, nullptr);
+    signal(SIGPIPE, SIG_IGN);
+    FILE *fp = std::fopen("/mnt/ext1/fefw-ps5/logs/ps5_sig.log", "a");
+    if (fp) {
+        std::fprintf(fp, "sigaction rc: ALT=%d SEGV=%d BUS=%d ILL=%d ABRT=%d FPE=%d TRAP=%d SYS=%d\n",
+                     r_alt, r_segv, r_bus, r_ill, r_abrt, r_fpe, r_trap, r_sys);
+        std::fclose(fp);
+    }
 }
 
 __attribute__((constructor(101)))
@@ -111,14 +162,21 @@ static void fefw_ps5_early_boot_init(void) {
     (void)chdir("/mnt/ext1/fefw-ps5");
     setenv("NXRT_INI", "/mnt/ext1/fefw-ps5/ObeliskChamber.ini", 0);
     setenv("NXRT_LOG", "/mnt/ext1/fefw-ps5/logs/fefw_boot.log", 0);
-    struct sigaction sa{};
-    sa.sa_sigaction = fefw_ps5_sig_handler;
-    sa.sa_flags = SA_SIGINFO;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGSEGV, &sa, nullptr);
-    sigaction(SIGBUS, &sa, nullptr);
-    sigaction(SIGILL, &sa, nullptr);
-    sigaction(SIGABRT, &sa, nullptr);
+    g_ps5_crash_fd = open("/mnt/ext1/fefw-ps5/logs/ps5_crash.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    fefw_ps5_install_sig_handlers();
+    std::set_terminate([]() {
+        const char *m = "[fefw-ps5] std::terminate() called!\n";
+        int fd = open("/mnt/ext1/fefw-ps5/logs/ps5_crash.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) { (void)write(fd, m, std::strlen(m)); close(fd); }
+        nxrt::log_flush();
+        _exit(99);
+    });
+    std::atexit([]() {
+        const char *m = "[fefw-ps5] atexit() called (normal exit)\n";
+        int fd = open("/mnt/ext1/fefw-ps5/logs/ps5_exit.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) { (void)write(fd, m, std::strlen(m)); close(fd); }
+        nxrt::log_flush();
+    });
     pthread_t wt;
     if (pthread_create(&wt, nullptr, fefw_ps5_exit_watcher, nullptr) == 0) {
         pthread_detach(wt);
