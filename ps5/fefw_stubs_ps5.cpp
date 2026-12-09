@@ -49,9 +49,44 @@ extern int32_t sceSystemServiceLoadExec(const char *path, const char *const argv
 extern int32_t sceKernelDebugOutText(int32_t channel, const char *text);
 }
 
+static std::atomic<std::string (*)()> g_ps5_gpu_ckpt_fn{nullptr};
+static std::atomic<uint64_t> g_ps5_last_frame_ns{0};
+static std::atomic<bool> g_ps5_ckpt_dumped{false};
+
+extern "C" void fefw_ps5_frame_heartbeat(void) {
+    g_ps5_last_frame_ns.store(nxrt::platform::ticks_ns(), std::memory_order_relaxed);
+    g_ps5_ckpt_dumped.store(false, std::memory_order_relaxed);
+}
+
+extern "C" void __real__ZN4nxrt3gfx21set_device_lost_extraEPFNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEEvE(
+    std::string (*fn)());
+extern "C" void __wrap__ZN4nxrt3gfx21set_device_lost_extraEPFNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEEvE(
+    std::string (*fn)()) {
+    g_ps5_gpu_ckpt_fn.store(fn, std::memory_order_release);
+    __real__ZN4nxrt3gfx21set_device_lost_extraEPFNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEEvE(fn);
+}
+
 static void *fefw_ps5_exit_watcher(void *) {
     for (;;) {
         sceKernelUsleep(250000);
+        const uint64_t last_ns = g_ps5_last_frame_ns.load(std::memory_order_relaxed);
+        if (last_ns != 0 && !g_ps5_ckpt_dumped.load(std::memory_order_relaxed)) {
+            const uint64_t now_ns = nxrt::platform::ticks_ns();
+            if (now_ns > last_ns && (now_ns - last_ns) > 6000000000ULL) {
+                auto fn = g_ps5_gpu_ckpt_fn.load(std::memory_order_acquire);
+                if (fn) {
+                    g_ps5_ckpt_dumped.store(true, std::memory_order_relaxed);
+                    std::string rep = fn();
+                    int fd = open("/mnt/ext1/fefw-ps5/logs/ps5_gpu_hang.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                    if (fd >= 0) {
+                        (void)write(fd, rep.data(), rep.size());
+                        close(fd);
+                    }
+                    NXLOG_E("ps5_gpu", "GPU HANG CHECKPOINT REPORT:\n%s", rep.c_str());
+                    nxrt::log_flush();
+                }
+            }
+        }
         if (access("/mnt/ext1/fefw-ps5/exit.flag", F_OK) == 0) {
             unlink("/mnt/ext1/fefw-ps5/exit.flag");
             nxrt::log_flush();
@@ -162,6 +197,9 @@ static void fefw_ps5_early_boot_init(void) {
     (void)chdir("/mnt/ext1/fefw-ps5");
     setenv("NXRT_INI", "/mnt/ext1/fefw-ps5/ObeliskChamber.ini", 0);
     setenv("NXRT_LOG", "/mnt/ext1/fefw-ps5/logs/fefw_boot.log", 0);
+    /* PS5 RADV NAVI21 stability & Switch 2 Wave32 parity (prevents NGG-cull/uninit-VRAM GPU hangs) */
+    setenv("RADV_DEBUG", "nonggc,zerovram", 0);
+    setenv("RADV_PERFTEST", "cswave32,pswave32,gewave32", 0);
     g_ps5_crash_fd = open("/mnt/ext1/fefw-ps5/logs/ps5_crash.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     fefw_ps5_install_sig_handlers();
     std::set_terminate([]() {

@@ -19,6 +19,7 @@
 #include <imgui_impl_vulkan.h>
 
 #include "nxrt/config.h"
+#include "nxrt/extras.h"
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
 #include "nxrt/nvn.h"
@@ -40,6 +41,7 @@
 extern "C" {
 extern int32_t sceSystemServiceLoadExec(const char *path, const char *const argv[]);
 extern void fefw_ps5_install_sig_handlers(void);
+extern void fefw_ps5_frame_heartbeat(void);
 }
 #endif
 
@@ -140,12 +142,127 @@ struct Overlay::Impl {
 
     /* PS5-scoped settings */
     int hud_pos = 1;       /* 0=Off, 1=Top-Left, 2=Top-Center, 3=Top-Right, 4=Bottom-Left, 5=Bottom-Right */
-    int res_idx = 2;       /* 0=720P, 1=1080P, 2=1440P, 3=4K */
+    int res_idx = 3;       /* 0=720P, 1=1080P, 2=1440P, 3=4K */
     int fps_idx = 1;       /* 0=30, 1=60, 2=Uncapped */
+    int upscale_idx = 0;   /* 0=Off, 1=FSR 1 (EASU+RCAS), 2=NIS */
+    int sharp_pct = 80;    /* 0..100 % */
     int audio_vol = 100;   /* 0..100 % */
     bool show_frametime = true;
     int selected_row = 0;
     std::string status_msg;
+
+    /* Native DualSense On-Screen Keyboard (swkbdui) */
+    uint64_t kbd_id = 0;
+    nxrt::services::swkbdui::Request kbd_req{};
+    std::string kbd_text;
+    int kbd_row = 0;
+    int kbd_col = 0;
+    bool kbd_upper = true;
+    uint64_t kbd_prev_buttons = 0;
+    uint64_t kbd_swallow_mask = 0;
+    int kbd_repeat_dir = 0;
+    std::chrono::steady_clock::time_point kbd_repeat_at{};
+
+    void sync_swkbd_locked() {
+        nxrt::services::swkbdui::Request r{};
+        uint64_t id = nxrt::services::swkbdui::pending(&r);
+        if (id != kbd_id) {
+            kbd_id = id;
+            if (id != 0) {
+                kbd_req = r;
+                kbd_text = r.initial;
+                if (kbd_req.max_len > 0 && kbd_text.size() > kbd_req.max_len) {
+                    kbd_text.resize(kbd_req.max_len);
+                }
+                kbd_row = 0;
+                kbd_col = 0;
+                kbd_upper = true;
+                kbd_prev_buttons = 0;
+                NXLOG_I(kTag, "PS5 On-Screen Keyboard opened (id=%llu, initial='%s', max=%u)",
+                        static_cast<unsigned long long>(id), kbd_text.c_str(), kbd_req.max_len);
+            }
+        }
+    }
+
+    void draw_swkbd(const FrameInfo &f) {
+        if (kbd_id == 0) return;
+        static constexpr const char *kRowsUpper[4] = {
+            "1234567890",
+            "QWERTYUIOP",
+            "ASDFGHJKL-",
+            "ZXCVBNM_ ."
+        };
+        static constexpr const char *kRowsLower[4] = {
+            "1234567890",
+            "qwertyuiop",
+            "asdfghjkl-",
+            "zxcvbnm_ ."
+        };
+        const char *const *rows = kbd_upper ? kRowsUpper : kRowsLower;
+
+        const float w = static_cast<float>(f.extent.width);
+        const float h = static_cast<float>(f.extent.height);
+        ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(720.0f * ui_scale, 0.0f), ImGuiCond_Always);
+        constexpr ImGuiWindowFlags kFlags =
+            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav;
+        const char *title = kbd_req.header.empty() ? "Enter Name  -  PS5 Keyboard" : kbd_req.header.c_str();
+        if (ImGui::Begin(title, nullptr, kFlags)) {
+            const ImVec4 gold(0.886f, 0.827f, 0.639f, 1.0f);
+            const ImVec4 muted(0.557f, 0.639f, 0.678f, 1.0f);
+            const ImVec4 sel_bg(0.227f, 0.247f, 0.196f, 1.0f);
+            const ImVec4 sel_bd(0.776f, 0.690f, 0.455f, 1.0f);
+
+            /* Current text preview box */
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.090f, 0.120f, 0.96f));
+            ImGui::BeginChild("##kbd_preview", ImVec2(-1.0f, 48.0f * ui_scale), true);
+            std::string disp = kbd_text + "_";
+            ImGui::TextColored(gold, " %s", disp.c_str());
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+            ImGui::Spacing();
+
+            const float kw = 60.0f * ui_scale;
+            const float kh = 42.0f * ui_scale;
+            for (int r = 0; r < 4; ++r) {
+                for (int c = 0; c < 10; ++c) {
+                    if (c > 0) ImGui::SameLine();
+                    bool sel = (kbd_row == r && kbd_col == c);
+                    if (sel) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, sel_bg);
+                        ImGui::PushStyleColor(ImGuiCol_Border, sel_bd);
+                    }
+                    char lbl[8];
+                    char ch = rows[r][c];
+                    if (ch == ' ') std::snprintf(lbl, sizeof(lbl), "SPC");
+                    else std::snprintf(lbl, sizeof(lbl), "%c", ch);
+                    ImGui::PushID(r * 16 + c);
+                    ImGui::Button(lbl, ImVec2(kw, kh));
+                    ImGui::PopID();
+                    if (sel) ImGui::PopStyleColor(2);
+                }
+            }
+            ImGui::Spacing();
+            static constexpr const char *kActions[4] = {"SHIFT", "BACKSPACE", "CONFIRM (OK)", "CANCEL"};
+            const float aw = 160.0f * ui_scale;
+            for (int c = 0; c < 4; ++c) {
+                if (c > 0) ImGui::SameLine();
+                bool sel = (kbd_row == 4 && kbd_col == c);
+                if (sel) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, sel_bg);
+                    ImGui::PushStyleColor(ImGuiCol_Border, sel_bd);
+                }
+                ImGui::PushID(100 + c);
+                ImGui::Button(kActions[c], ImVec2(aw, kh));
+                ImGui::PopID();
+                if (sel) ImGui::PopStyleColor(2);
+            }
+            ImGui::Spacing();
+            ImGui::TextColored(muted, "D-Pad/Stick: Move  |  X: Type  |  Square: Del  |  Triangle: Shift  |  Options: OK  |  O: Cancel");
+        }
+        ImGui::End();
+    }
 
     /* DualSense state */
     uint64_t prev_buttons = 0;
@@ -267,6 +384,26 @@ struct Overlay::Impl {
                 status_msg = "Frame rate target updated & saved.";
             }
 
+            static constexpr const char *kUpscaleLabels[3] = {"Off (Native)", "FSR 1 (EASU + RCAS)", "NIS (Spatial)"};
+            static constexpr const char *kUpscaleKeys[3]   = {"off", "fsr1", "nis"};
+            if (ImGui::Combo("Upscaling / FSR", &upscale_idx, kUpscaleLabels, 3)) {
+                auto es = nxrt::extras::settings();
+                es.upscale.mode = (upscale_idx == 1) ? nxrt::extras::UpscaleMode::Fsr1
+                                : (upscale_idx == 2) ? nxrt::extras::UpscaleMode::Nis
+                                                     : nxrt::extras::UpscaleMode::Off;
+                nxrt::extras::set_settings(es);
+                (void)config_write("upscale", "mode", kUpscaleKeys[std::clamp(upscale_idx, 0, 2)]);
+                status_msg = "Upscaler applied live & saved.";
+            }
+            if (ImGui::SliderInt("FSR / NIS Sharpness", &sharp_pct, 0, 100, "%d%%")) {
+                auto es = nxrt::extras::settings();
+                es.upscale.sharpness = static_cast<double>(sharp_pct) / 100.0;
+                nxrt::extras::set_settings(es);
+                char sb[16];
+                std::snprintf(sb, sizeof(sb), "%.2f", es.upscale.sharpness);
+                (void)config_write("upscale", "sharpness", sb);
+            }
+
             ImGui::Spacing();
             ImGui::TextColored(gold, "FPS HUD");
             ImGui::Separator();
@@ -328,6 +465,11 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
         if (config_get_bool("fefw", "fps120", false) || config_get_bool("fefw", "fps240", false)) s.fps_idx = 2;
         else if (config_get_bool("fefw", "fps60", true)) s.fps_idx = 1;
         else s.fps_idx = 0;
+        const std::string um = config_get_str("upscale", "mode", "off");
+        if (um == "fsr1" || um == "spatial") s.upscale_idx = 1;
+        else if (um == "nis") s.upscale_idx = 2;
+        else s.upscale_idx = 0;
+        s.sharp_pct = static_cast<int>(std::clamp(config_get_double("upscale", "sharpness", 0.8), 0.0, 1.0) * 100.0 + 0.5);
     }
 
     IMGUI_CHECKVERSION();
@@ -395,13 +537,110 @@ void Overlay::toggle() { if (impl_) impl_->visible.store(!visible(), std::memory
 int Overlay::toggle_scancode() const { return 0; }
 int Overlay::mods_scancode() const { return 0; }
 void Overlay::set_toggle_scancode(int) {}
-bool Overlay::keyboard_open() const { return false; }
-bool Overlay::blocks_game() const { return visible(); }
+bool Overlay::keyboard_open() const {
+    if (!impl_) return false;
+    return nxrt::services::swkbdui::pending(nullptr) != 0;
+}
+bool Overlay::blocks_game() const { return visible() || keyboard_open(); }
 void Overlay::set_keyboard_abxy(bool) {}
-uint64_t Overlay::set_keyboard_pad(uint64_t, int, int) { return 0; }
-bool Overlay::wants_input() const { return visible(); }
+
+uint64_t Overlay::set_keyboard_pad(uint64_t buttons, int lx, int ly) {
+    if (!impl_) return 0;
+    Impl &s = *impl_;
+    std::lock_guard lk(s.mu);
+    s.sync_swkbd_locked();
+    if (s.kbd_id == 0) {
+        s.kbd_swallow_mask &= buttons;
+        return s.kbd_swallow_mask;
+    }
+
+    const bool up    = (buttons & hid::btn(hid::kBtnUp))    != 0 || ly > 16000;
+    const bool down  = (buttons & hid::btn(hid::kBtnDown))  != 0 || ly < -16000;
+    const bool left  = (buttons & hid::btn(hid::kBtnLeft))  != 0 || lx < -16000;
+    const bool right = (buttons & hid::btn(hid::kBtnRight)) != 0 || lx > 16000;
+    const int dir = up ? 1 : (down ? 2 : (left ? 3 : (right ? 4 : 0)));
+    const auto now = std::chrono::steady_clock::now();
+    bool move_fire = false;
+    if (dir == 0) {
+        s.kbd_repeat_dir = 0;
+    } else if (dir != s.kbd_repeat_dir) {
+        s.kbd_repeat_dir = dir;
+        s.kbd_repeat_at = now + std::chrono::milliseconds(260);
+        move_fire = true;
+    } else if (now >= s.kbd_repeat_at) {
+        s.kbd_repeat_at = now + std::chrono::milliseconds(90);
+        move_fire = true;
+    }
+    if (move_fire) {
+        if (dir == 1) s.kbd_row = (s.kbd_row + 4) % 5;
+        else if (dir == 2) s.kbd_row = (s.kbd_row + 1) % 5;
+        const int cols = (s.kbd_row == 4) ? 4 : 10;
+        if (s.kbd_col >= cols) s.kbd_col = cols - 1;
+        if (dir == 3) s.kbd_col = (s.kbd_col + cols - 1) % cols;
+        else if (dir == 4) s.kbd_col = (s.kbd_col + 1) % cols;
+    }
+
+    const uint64_t fresh = buttons & ~s.kbd_prev_buttons;
+    s.kbd_prev_buttons = buttons;
+
+    auto confirm = [&]() {
+        std::string out = s.kbd_text;
+        if (out.empty() && s.kbd_req.min_len > 0) out = "Player";
+        uint64_t id = s.kbd_id;
+        s.kbd_id = 0;
+        s.kbd_swallow_mask = buttons;
+        nxrt::services::swkbdui::answer(id, true, out);
+    };
+    auto cancel = [&]() {
+        uint64_t id = s.kbd_id;
+        s.kbd_id = 0;
+        s.kbd_swallow_mask = buttons;
+        nxrt::services::swkbdui::answer(id, false, s.kbd_text);
+    };
+
+    /* Options / Plus = Confirm immediately */
+    if (fresh & hid::btn(hid::kBtnPlus)) {
+        confirm();
+        return ~uint64_t{0};
+    }
+    /* Circle / B = Cancel */
+    if (fresh & hid::btn(hid::kBtnB)) {
+        cancel();
+        return ~uint64_t{0};
+    }
+    /* Square / Y = Backspace */
+    if (fresh & hid::btn(hid::kBtnY)) {
+        if (!s.kbd_text.empty()) s.kbd_text.pop_back();
+    }
+    /* Triangle / X = Toggle Shift */
+    if (fresh & hid::btn(hid::kBtnX)) {
+        s.kbd_upper = !s.kbd_upper;
+    }
+    /* Cross / A = Activate selected key */
+    if (fresh & hid::btn(hid::kBtnA)) {
+        if (s.kbd_row < 4) {
+            static constexpr const char *kRowsUpper[4] = {
+                "1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM_ ."
+            };
+            static constexpr const char *kRowsLower[4] = {
+                "1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm_ ."
+            };
+            const char ch = (s.kbd_upper ? kRowsUpper : kRowsLower)[s.kbd_row][std::clamp(s.kbd_col, 0, 9)];
+            const size_t lim = (s.kbd_req.max_len > 0) ? static_cast<size_t>(s.kbd_req.max_len) : 32u;
+            if (s.kbd_text.size() < lim) s.kbd_text.push_back(ch);
+        } else {
+            if (s.kbd_col == 0) s.kbd_upper = !s.kbd_upper;
+            else if (s.kbd_col == 1) { if (!s.kbd_text.empty()) s.kbd_text.pop_back(); }
+            else if (s.kbd_col == 2) confirm();
+            else if (s.kbd_col == 3) cancel();
+        }
+    }
+    return ~uint64_t{0};
+}
+
+bool Overlay::wants_input() const { return visible() || keyboard_open(); }
 bool Overlay::wants_mouse() const { return false; }
-bool Overlay::wants_keyboard() const { return visible(); }
+bool Overlay::wants_keyboard() const { return visible() || keyboard_open(); }
 void Overlay::add_panel(const std::string &, std::function<void()>) {}
 void Overlay::set_menu(std::function<void()>) {}
 void Overlay::request_hide() { set_visible(false); }
@@ -475,6 +714,9 @@ void Overlay::set_counter(const CounterConfig &c) {
 void Overlay::set_pointer(bool, float, float, bool) {}
 
 void Overlay::draw(const FrameInfo &f) {
+#ifdef __PROSPERO__
+    fefw_ps5_frame_heartbeat();
+#endif
     if (!impl_ || !impl_->backend_ready) return;
     Impl &s = *impl_;
     const auto now = std::chrono::steady_clock::now();
@@ -497,9 +739,11 @@ void Overlay::draw(const FrameInfo &f) {
     const bool show_menu = s.visible.load(std::memory_order_acquire);
     const bool show_hud = (s.hud_pos > 0);
     const bool show_toast = (toast_alpha > 0.005f);
-    if (!show_menu && !show_hud && !show_toast) return;
+    const bool show_kbd = (nxrt::services::swkbdui::pending(nullptr) != 0);
+    if (!show_menu && !show_hud && !show_toast && !show_kbd) return;
 
     std::lock_guard lk(s.mu);
+    s.sync_swkbd_locked();
     const double dt = std::chrono::duration<double>(now - s.last_frame).count();
     s.last_frame = now;
     if (dt > 1e-5 && dt < 2.0) {
@@ -519,6 +763,7 @@ void Overlay::draw(const FrameInfo &f) {
     ImGui::NewFrame();
     if (show_hud) s.draw_fps_hud(f);
     if (show_toast) s.draw_boot_toast(f, toast_alpha);
+    if (s.kbd_id != 0) s.draw_swkbd(f);
     if (show_menu) s.draw_ps5_menu(f);
     ImGui::Render();
 

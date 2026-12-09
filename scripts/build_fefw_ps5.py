@@ -309,6 +309,7 @@ def main() -> int:
             "-m", "elf_x86_64", "-pie", "--eh-frame-hdr",
             "--no-dependent-libraries",
             "--wrap=fopen",
+            "--wrap=_ZN4nxrt3gfx21set_device_lost_extraEPFNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEEvE",
             "-z", "max-page-size=0x4000",
             "-mllvm", "-emulated-tls",
             "-T", str(PROJECT_ROOT / "ps5" / "ps5-port.ld"),
