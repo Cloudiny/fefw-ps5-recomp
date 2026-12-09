@@ -7,6 +7,8 @@
 #include "nxrt/gpu_capture.h"
 #include "nxrt/haptic.h"
 #include "nxrt/mod_api.h"
+#include "nxrt/log.h"
+#include <pthread.h>
 #include "nxrt/mod_interfaces.h"
 #include "nxrt/mod_panels.h"
 #include "nxrt/platform.h"
@@ -42,7 +44,21 @@
 extern "C" {
 extern int32_t sceKernelUsleep(uint32_t microseconds);
 extern int32_t sceSystemServiceHideSplashScreen(void);
+extern int32_t sceSystemServiceLoadExec(const char *path, const char *const argv[]);
 extern int32_t sceKernelDebugOutText(int32_t channel, const char *text);
+}
+
+static void *fefw_ps5_exit_watcher(void *) {
+    for (;;) {
+        sceKernelUsleep(250000);
+        if (access("/mnt/ext1/fefw-ps5/exit.flag", F_OK) == 0) {
+            unlink("/mnt/ext1/fefw-ps5/exit.flag");
+            nxrt::log_flush();
+            sceSystemServiceLoadExec("exit", nullptr);
+            _exit(0);
+        }
+    }
+    return nullptr;
 }
 
 static void fefw_ps5_sig_handler(int sig, siginfo_t *si, void *uctx) {
@@ -103,6 +119,10 @@ static void fefw_ps5_early_boot_init(void) {
     sigaction(SIGBUS, &sa, nullptr);
     sigaction(SIGILL, &sa, nullptr);
     sigaction(SIGABRT, &sa, nullptr);
+    pthread_t wt;
+    if (pthread_create(&wt, nullptr, fefw_ps5_exit_watcher, nullptr) == 0) {
+        pthread_detach(wt);
+    }
     FILE *fp = std::fopen("/mnt/ext1/fefw-ps5/logs/ps5_early.log", "w");
     if (fp) {
         std::fputs("[fefw-ps5] early constructor OK (sig handlers installed), entering main()\n", fp);

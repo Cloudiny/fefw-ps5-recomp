@@ -520,7 +520,22 @@ bool heap_lazy_fault(uint64_t addr) {
     const uint64_t p = (addr - kHeapBase) / kPage;
     if (p >= g_heap_cls.size() || g_heap_cls[p] < 2) return false;
     const uint64_t u = (addr - kHeapBase) / kGran;
-    if (u >= g_heap_phys.size() || g_heap_phys[u] >= 0) return false;
+    if (u >= g_heap_phys.size()) return false;
+    if (g_heap_phys[u] >= 0) {
+        /* Concurrent first-touch race on the same 64 KiB unit (another thread just mapped it). */
+        static thread_local uint64_t t_last_addr = 0;
+        static thread_local int t_repeat = 0;
+        if (addr == t_last_addr && ++t_repeat > 4) return false;
+        if (addr != t_last_addr) { t_last_addr = addr; t_repeat = 0; }
+        if (g_heap_cls[p] == 3) {
+#ifdef __PROSPERO__
+            sceKernelMprotect(reinterpret_cast<void *>(kHeapBase + u * kGran), kGran,
+                              PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE);
+#endif
+            return true;
+        }
+        return false;
+    }
     return ensure_heap_unit_locked(u);
 }
 
