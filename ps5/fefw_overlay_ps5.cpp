@@ -64,15 +64,13 @@ constexpr const char *kHudPosNames[6] = {
     "Bottom-Right",
 };
 
-constexpr const char *kResNames[4] = {
-    "720P",
-    "1080P",
-    "1440P EXP (RESTART)",
-    "4K EXP (RESTART)",
+constexpr const char *kResNames[3] = {
+    "1080P (RESTART)",
+    "1440P (RESTART)",
+    "4K NATIVE (RESTART)",
 };
 
-constexpr const char *kResShort[4] = {
-    "720P",
+constexpr const char *kResShort[3] = {
     "1080P",
     "1440P",
     "4K",
@@ -145,7 +143,7 @@ struct Overlay::Impl {
 
     /* PS5-scoped settings */
     int hud_pos = 1;       /* 0=Off, 1=Top-Left, 2=Top-Center, 3=Top-Right, 4=Bottom-Left, 5=Bottom-Right */
-    int res_idx = 3;       /* 0=720P, 1=1080P, 2=1440P, 3=4K */
+    int res_idx = 1;       /* 0=1080P, 1=1440P, 2=4K */
     int fps_idx = 1;       /* 0=30, 1=60, 2=Uncapped */
     int upscale_idx = 0;   /* 0=Off, 1=FSR 1 (EASU+RCAS), 2=NIS */
     int sharp_pct = 80;    /* 0..100 % */
@@ -350,8 +348,15 @@ struct Overlay::Impl {
                 ImGui::SameLine();
                 ImGui::TextColored(muted, "| %.1f ms", ms_ema);
             }
+            const char *ren_lbl = kResShort[std::clamp(res_idx, 0, 2)];
+            const char *out_lbl = (f.extent.height >= 2000) ? "4K" : (f.extent.height >= 1400 ? "1440P" : "1080P");
+            const char *up_lbl  = (upscale_idx == 1) ? " FSR1" : (upscale_idx == 2 ? " NIS" : "");
             ImGui::SameLine();
-            ImGui::TextColored(muted, "| %s", kResShort[std::clamp(res_idx, 0, 3)]);
+            if (std::strcmp(ren_lbl, out_lbl) != 0) {
+                ImGui::TextColored(muted, "| %s > %s%s", ren_lbl, out_lbl, up_lbl);
+            } else {
+                ImGui::TextColored(muted, "| %s%s", ren_lbl, up_lbl);
+            }
             if (backlog > 0) {
                 ImGui::SameLine();
                 ImGui::TextColored(gold, "| SHADERS %d", backlog);
@@ -379,9 +384,9 @@ struct Overlay::Impl {
             ImGui::TextColored(gold, "DISPLAY & PERFORMANCE");
             ImGui::Separator();
 
-            static constexpr const char *kRenderDims[4] = {"1280x720", "1920x1080", "2560x1440", "3840x2160"};
-            if (ImGui::Combo("Resolution", &res_idx, kResNames, 4)) {
-                const char *dim = kRenderDims[std::clamp(res_idx, 0, 3)];
+            static constexpr const char *kRenderDims[3] = {"1920x1080", "2560x1440", "3840x2160"};
+            if (ImGui::Combo("Resolution", &res_idx, kResNames, 3)) {
+                const char *dim = kRenderDims[std::clamp(res_idx, 0, 2)];
                 (void)config_write("fefw", "output", dim);
                 (void)config_write("fefw", "render", dim);
                 status_msg = "Saved to ObeliskChamber.ini (applies on restart).";
@@ -466,11 +471,10 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
     s.color_format = ctx.renderer->format();
     s.hud_pos = static_cast<int>(std::clamp<int64_t>(config_get_int("ps5", "fps_hud_pos", 1), 0, 5));
     {
-        const std::string ren = config_get_str("fefw", "render", "3840x2160");
-        if (ren.find("720") != std::string::npos) s.res_idx = 0;
-        else if (ren.find("1080") != std::string::npos) s.res_idx = 1;
-        else if (ren.find("1440") != std::string::npos) s.res_idx = 2;
-        else s.res_idx = 3; /* 4K default */
+        const std::string ren = config_get_str("fefw", "render", "2560x1440");
+        if (ren.find("1080") != std::string::npos) s.res_idx = 0;
+        else if (ren.find("2160") != std::string::npos) s.res_idx = 2;
+        else s.res_idx = 1; /* 1440P default */
         if (config_get_bool("fefw", "fps120", false) || config_get_bool("fefw", "fps240", false)) s.fps_idx = 2;
         else if (config_get_bool("fefw", "fps60", true)) s.fps_idx = 1;
         else s.fps_idx = 0;
