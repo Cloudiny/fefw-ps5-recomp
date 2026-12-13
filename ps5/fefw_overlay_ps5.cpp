@@ -142,7 +142,9 @@ struct Overlay::Impl {
     std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
 
     /* PS5-scoped settings */
-    int hud_pos = 1;       /* 0=Off, 1=Top-Left, 2=Top-Center, 3=Top-Right, 4=Bottom-Left, 5=Bottom-Right */
+    int hud_pos = 2;       /* 0=Off, 1=Top-Left, 2=Top-Center, 3=Top-Right, 4=Bottom-Left, 5=Bottom-Right */
+    int last_hud_pos = 2;  /* Last non-zero HUD position restored when L3+R3 re-enables HUD */
+    int hud_mode = 2;      /* 0=Off, 1=Compact (FPS only), 2=Full (FPS + ms + Res) */
     int res_idx = 1;       /* 0=1080P, 1=1440P, 2=4K */
     int fps_idx = 1;       /* 0=30, 1=60, 2=Uncapped */
     int upscale_idx = 0;   /* 0=Off, 1=FSR 1 (EASU+RCAS), 2=NIS */
@@ -275,6 +277,8 @@ struct Overlay::Impl {
     /* DualSense state */
     uint64_t prev_buttons = 0;
     uint64_t swallow_mask = 0;
+    std::chrono::steady_clock::time_point last_menu_toggle{};
+    std::chrono::steady_clock::time_point last_hud_toggle{};
     float rstick_x = 0.0f;
     float rstick_y = 0.0f;
 
@@ -322,7 +326,7 @@ struct Overlay::Impl {
     }
 
     void draw_fps_hud(const FrameInfo &f) {
-        if (hud_pos <= 0 || hud_pos > 5) return;
+        if (hud_pos <= 0 || hud_pos > 5 || hud_mode <= 0) return;
         const float pad = 22.0f * ui_scale;
         const float w = static_cast<float>(f.extent.width);
         const float h = static_cast<float>(f.extent.height);
@@ -345,22 +349,24 @@ struct Overlay::Impl {
             const ImVec4 muted(0.557f, 0.639f, 0.678f, 1.0f);
             const int backlog = shader_backlog();
             ImGui::TextColored(gold, "%4.1f FPS", fps_ema);
-            if (show_frametime) {
+            if (hud_mode >= 2) {
+                if (show_frametime) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(muted, "| %.1f ms", ms_ema);
+                }
+                const char *ren_lbl = kResShort[std::clamp(res_idx, 0, 2)];
+                const char *out_lbl = (f.extent.height >= 2000) ? "4K" : (f.extent.height >= 1400 ? "1440P" : "1080P");
+                const char *up_lbl  = (upscale_idx == 1) ? " FSR1" : (upscale_idx == 2 ? " NIS" : "");
                 ImGui::SameLine();
-                ImGui::TextColored(muted, "| %.1f ms", ms_ema);
-            }
-            const char *ren_lbl = kResShort[std::clamp(res_idx, 0, 2)];
-            const char *out_lbl = (f.extent.height >= 2000) ? "4K" : (f.extent.height >= 1400 ? "1440P" : "1080P");
-            const char *up_lbl  = (upscale_idx == 1) ? " FSR1" : (upscale_idx == 2 ? " NIS" : "");
-            ImGui::SameLine();
-            if (std::strcmp(ren_lbl, out_lbl) != 0) {
-                ImGui::TextColored(muted, "| %s > %s%s", ren_lbl, out_lbl, up_lbl);
-            } else {
-                ImGui::TextColored(muted, "| %s%s", ren_lbl, up_lbl);
-            }
-            if (backlog > 0) {
-                ImGui::SameLine();
-                ImGui::TextColored(gold, "| SHADERS %d", backlog);
+                if (std::strcmp(ren_lbl, out_lbl) != 0) {
+                    ImGui::TextColored(muted, "| %s > %s%s", ren_lbl, out_lbl, up_lbl);
+                } else {
+                    ImGui::TextColored(muted, "| %s%s", ren_lbl, up_lbl);
+                }
+                if (backlog > 0) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(gold, "| SHADERS %d", backlog);
+                }
             }
         }
         ImGui::End();
@@ -445,7 +451,16 @@ struct Overlay::Impl {
             ImGui::TextColored(gold, "FPS HUD");
             ImGui::Separator();
 
+            static constexpr const char *kHudModeNames[3] = {"Off", "Compact (FPS)", "Full (FPS + ms + Res)"};
+            if (ImGui::Combo("FPS HUD Mode (L3+R3)", &hud_mode, kHudModeNames, 3)) {
+                if (hud_mode > 0 && hud_pos == 0) hud_pos = (last_hud_pos > 0) ? last_hud_pos : 2;
+                (void)config_write("ps5", "fps_hud_mode", std::to_string(hud_mode));
+            }
             if (ImGui::Combo("FPS HUD Position", &hud_pos, kHudPosNames, 6)) {
+                if (hud_pos > 0) {
+                    last_hud_pos = hud_pos;
+                    if (hud_mode == 0) hud_mode = 2;
+                }
                 (void)config_write("ps5", "fps_hud_pos", std::to_string(hud_pos));
             }
             ImGui::Checkbox("Show Frame Time (ms)", &show_frametime);
@@ -476,7 +491,7 @@ struct Overlay::Impl {
                 ImGui::TextColored(gold, "%s", status_msg.c_str());
             }
             ImGui::Spacing();
-            ImGui::TextColored(muted, "L1+R1+OPTIONS: Toggle Menu   |   X: Select   |   O: Close");
+            ImGui::TextColored(muted, "L1+R1+OPTIONS: Menu  |  L3+R3: FPS HUD  |  X: Select  |  O: Close");
         }
         ImGui::End();
     }
@@ -492,7 +507,9 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
     Impl &s = *o->impl_;
     s.ctx = ctx;
     s.color_format = ctx.renderer->format();
-    s.hud_pos = static_cast<int>(std::clamp<int64_t>(config_get_int("ps5", "fps_hud_pos", 1), 0, 5));
+    s.hud_pos = static_cast<int>(std::clamp<int64_t>(config_get_int("ps5", "fps_hud_pos", 2), 0, 5));
+    s.last_hud_pos = (s.hud_pos > 0) ? s.hud_pos : 2;
+    s.hud_mode = static_cast<int>(std::clamp<int64_t>(config_get_int("ps5", "fps_hud_mode", s.hud_pos > 0 ? 2 : 0), 0, 2));
     {
         const std::string ren = config_get_str("fefw", "render", "2560x1440");
         if (ren.find("1080") != std::string::npos) s.res_idx = 0;
@@ -732,14 +749,34 @@ const Overlay::Context &Overlay::context() const { return impl_->ctx; }
 uint64_t Overlay::set_menu_pad(uint64_t buttons, int lx, int ly, int rx, int ry) {
     if (!impl_) return 0;
     Impl &s = *impl_;
+    const auto now = std::chrono::steady_clock::now();
     const uint64_t chord1 = hid::btn(hid::kBtnL) | hid::btn(hid::kBtnR) | hid::btn(hid::kBtnPlus);
     const uint64_t chord2 = hid::btn(hid::kBtnMinus) | hid::btn(hid::kBtnPlus);
+    const uint64_t chord_hud = hid::btn(hid::kBtnStickL) | hid::btn(hid::kBtnStickR);
     const bool hit1 = ((buttons & chord1) == chord1) && ((s.prev_buttons & chord1) != chord1);
     const bool hit2 = ((buttons & chord2) == chord2) && ((s.prev_buttons & chord2) != chord2);
-    if (hit1 || hit2) {
+    const bool hit_hud = ((buttons & chord_hud) == chord_hud) && ((s.prev_buttons & chord_hud) != chord_hud);
+    if ((hit1 || hit2) && (now - s.last_menu_toggle) >= std::chrono::milliseconds(450)) {
+        s.last_menu_toggle = now;
         const bool now_vis = !s.visible.load(std::memory_order_acquire);
         s.visible.store(now_vis, std::memory_order_release);
         if (!now_vis) s.swallow_mask = buttons;
+    }
+    if (hit_hud && !s.visible.load(std::memory_order_acquire) &&
+        (now - s.last_hud_toggle) >= std::chrono::milliseconds(450)) {
+        s.last_hud_toggle = now;
+        std::lock_guard lk(s.mu);
+        /* Cycle Full (2) -> Compact (1) -> Off (0) -> Full (2) */
+        if (s.hud_pos == 0 || s.hud_mode == 0) {
+            if (s.hud_pos == 0) s.hud_pos = (s.last_hud_pos > 0) ? s.last_hud_pos : 2;
+            s.hud_mode = 2;
+        } else if (s.hud_mode == 2) {
+            s.hud_mode = 1;
+        } else {
+            s.hud_mode = 0;
+        }
+        (void)config_write("ps5", "fps_hud_mode", std::to_string(s.hud_mode));
+        s.swallow_mask |= chord_hud;
     }
     s.prev_buttons = buttons;
 
@@ -820,7 +857,7 @@ void Overlay::draw(const FrameInfo &f) {
         }
     }
     const bool show_menu = s.visible.load(std::memory_order_acquire);
-    const bool show_hud = (s.hud_pos > 0);
+    const bool show_hud = (s.hud_pos > 0 && s.hud_mode > 0);
     const bool show_toast = (toast_alpha > 0.005f);
     const bool show_kbd = (nxrt::services::swkbdui::pending(nullptr) != 0);
     if (!show_menu && !show_hud && !show_toast && !show_kbd) return;
