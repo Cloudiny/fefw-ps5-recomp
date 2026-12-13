@@ -230,6 +230,10 @@ def stage_appdir(
     if shaders_src.is_dir():
         _copy_clean_tree(shaders_src, share_root / "tools" / "shaders")
 
+    spirv_src = PROJECT_ROOT / "tools" / "spirv_harness"
+    if spirv_src.is_dir():
+        _copy_clean_tree(spirv_src, share_root / "tools" / "spirv_harness")
+
     for tp_name in ("upstream", "nxrt", "nxrecomp", "tiling", "textures", "imgui", "vma", "volk", "zstd", "vulkan-headers"):
         tp_src = PROJECT_ROOT / "third_party" / tp_name
         if tp_src.is_dir():
@@ -264,6 +268,29 @@ def stage_appdir(
                 break
     if cap_src is not None:
         _copy_clean_tree(cap_src, share_root / "_pydeps" / "capstone")
+    elif (PROJECT_ROOT / "third_party" / "nxrecomp").is_dir() or (
+        PROJECT_ROOT / "third_party" / "upstream" / "recomp" / "nxrecomp"
+    ).is_dir():
+        raise RuntimeError(
+            "Cannot build self-contained AppImage: 'capstone' package not found in host Python or .venv "
+            "(required by bundled nxrecomp lifter). Run from .venv with capstone installed."
+        )
+
+    # Bundle zbic (Switch 2 ZBIC NSO decompressor, single .so or package) when installed
+    zbic_spec = importlib.util.find_spec("zbic")
+    if zbic_spec and zbic_spec.submodule_search_locations:
+        cand = Path(next(iter(zbic_spec.submodule_search_locations)))
+        if cand.is_dir():
+            _copy_clean_tree(cand, share_root / "_pydeps" / "zbic")
+    elif zbic_spec and zbic_spec.origin and Path(zbic_spec.origin).is_file():
+        (share_root / "_pydeps").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(Path(zbic_spec.origin), share_root / "_pydeps" / Path(zbic_spec.origin).name)
+    else:
+        for cand in sorted((PROJECT_ROOT / ".venv" / "lib").glob("python*/site-packages/zbic*.so")):
+            if cand.is_file():
+                (share_root / "_pydeps").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cand, share_root / "_pydeps" / cand.name)
+                break
     (share_root / "docs").mkdir(parents=True, exist_ok=True)
     shutil.copy2(PROJECT_ROOT / "docs" / "ps5_vk_caps.json", share_root / "docs" / "ps5_vk_caps.json")
     variants_tsv = PROJECT_ROOT / "docs" / f"{PORT_SLUG}_shader_variants.tsv"

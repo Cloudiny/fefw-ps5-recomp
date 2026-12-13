@@ -69,17 +69,29 @@ def compile_one(
     return (src, True, "built")
 
 
+def _resolve_sdk(cli_sdk: Path | None) -> Path:
+    if cli_sdk is not None:
+        return cli_sdk.expanduser().resolve()
+    for env_key in ("FEFW_PS5_SDK_SRC", "PS5_SDK_SRC"):
+        val = os.environ.get(env_key, "").strip()
+        if val and (Path(val) / "kit" / "kit.json").is_file():
+            return Path(val).expanduser().resolve()
+    return SDK_ROOT
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--lift-dir", type=Path, required=True, help="Directory with rtld/, sdk/, main/, ...")
     ap.add_argument("--out-dir", type=Path, required=True, help="Directory for .o and libfefw_<mod>.a")
+    ap.add_argument("--sdk-dir", type=Path, default=None, help="PS5 Homebrew SDK root (ps5-kit)")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
 
-    clang = SDK_ROOT / "tools" / "bin" / "clang"
-    ar_bin = SDK_ROOT / "tools" / "bin" / "llvm-ar"
+    sdk_root = _resolve_sdk(args.sdk_dir)
+    clang = sdk_root / "tools" / "bin" / "clang"
+    ar_bin = sdk_root / "tools" / "bin" / "llvm-ar"
     ar = str(ar_bin) if ar_bin.is_file() else (shutil.which("llvm-ar") or shutil.which("ar") or "ar")
-    sysroot = SDK_ROOT / "kit" / "sdk"
+    sysroot = sdk_root / "kit" / "sdk"
     recomp_inc = UPSTREAM / "recomp" / "include"
 
     t0 = time.monotonic()

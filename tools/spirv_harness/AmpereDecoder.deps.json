@@ -1,0 +1,23 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v10.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v10.0": {
+      "AmpereDecoder/1.0.0": {
+        "runtime": {
+          "AmpereDecoder.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "AmpereDecoder/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

@@ -18,11 +18,14 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SDK_ROOT = (PROJECT_ROOT / "third_party" / "ps5-sdk").resolve()
 UPSTREAM = PROJECT_ROOT / "third_party" / "upstream"
-WORK_DEFAULT = Path("/mnt/Games/Juegos/Switch 2/Fire Emblem Fortune's Weave/Out-PS5/.work")
+THIRD_PARTY = PROJECT_ROOT / "third_party"
+WORK_DEFAULT = PROJECT_ROOT / "build" / "fefw_work"
 
-VMA_INC = WORK_DEFAULT / "deps" / "vma"
-IMGUI_DIR = WORK_DEFAULT / "deps" / "imgui"
-ZSTD_DIR = WORK_DEFAULT / "deps" / "zstd" / "lib"
+VMA_INC = THIRD_PARTY / "vma"
+IMGUI_DIR = THIRD_PARTY / "imgui"
+ZSTD_DIR = THIRD_PARTY / "zstd" / "lib"
+VOLK_SRC_DIR = THIRD_PARTY / "volk"
+VK_HEADERS_INC = THIRD_PARTY / "vulkan-headers" / "include"
 
 # TUs replaced by native ps5/ backends or excluded as PC/Windows/NVIDIA/Intel-only (Golden Rule §18.1 & §19.1)
 SKIP_RUNTIME_SRC = {
@@ -53,16 +56,27 @@ SKIP_RUNTIME_SRC = {
 }
 
 
-def stage_headers(work_dir: Path) -> tuple[Path, Path, Path]:
-    stage_inc = PROJECT_ROOT / "build" / "ps5_stage_inc"
-    gen_dir = PROJECT_ROOT / "build" / "ps5_gen"
+def _resolve_sdk(cli_sdk: Path | None) -> Path:
+    if cli_sdk is not None:
+        return cli_sdk.expanduser().resolve()
+    for env_key in ("FEFW_PS5_SDK_SRC", "PS5_SDK_SRC"):
+        val = os.environ.get(env_key, "").strip()
+        if val and (Path(val) / "kit" / "kit.json").is_file():
+            return Path(val).expanduser().resolve()
+    return SDK_ROOT
+
+
+def stage_headers(work_dir: Path, storage_root: str = "/mnt/ext1") -> tuple[Path, Path, Path]:
+    stage_inc = work_dir / "ps5_stage_inc"
+    gen_dir = work_dir / "ps5_gen"
     stage_inc.mkdir(parents=True, exist_ok=True)
     gen_dir.mkdir(parents=True, exist_ok=True)
 
-    # Golden Rule §17.3: symlink ONLY vulkan/ and vk_video/ (NEVER -I /usr/include)
+    # Golden Rule §17.3: prefer bundled third_party/vulkan-headers/include, fallback to /usr/include/{vulkan,vk_video}
+    vk_inc_root = VK_HEADERS_INC if (VK_HEADERS_INC / "vulkan").is_dir() else Path("/usr/include")
     for sub in ("vulkan", "vk_video"):
         dst = stage_inc / sub
-        src = Path("/usr/include") / sub
+        src = vk_inc_root / sub
         if src.is_dir() and not dst.exists():
             os.symlink(src, dst)
 
@@ -81,22 +95,30 @@ def stage_headers(work_dir: Path) -> tuple[Path, Path, Path]:
             check=True,
         )
 
-    # Generate fefw_paths.h & fefw_build_id.h for PS5 /mnt/ext1/fefw-ps5/ layout
+    # Generate fefw_paths.h & fefw_build_id.h for configured PS5 storage layout
+    norm_storage = storage_root.rstrip("/") or "/mnt/ext1"
     (gen_dir / "fefw_paths.h").write_text(
         '#pragma once\n'
-        '#define FEFW_EXEFS_DEFAULT "/mnt/ext1/fefw-ps5/game/exefs"\n'
-        '#define FEFW_ROMFS_DEFAULT "/mnt/ext1/fefw-ps5/game/romfs"\n'
+        f'#define FEFW_EXEFS_DEFAULT "{norm_storage}/fefw-ps5/game/exefs"\n'
+        f'#define FEFW_ROMFS_DEFAULT "{norm_storage}/fefw-ps5/game/romfs"\n'
         '#define FEFW_MAIN_DEFAULT ""\n',
         encoding="utf-8",
     )
     (gen_dir / "fefw_build_id.h").write_text(
         '#pragma once\n'
-        '#define FEFW_BUILD_ID "ps5-dev"\n'
+        '#define FEFW_BUILD_ID "ps5-rel"\n'
         '#define FEFW_VERSION "0.1.0-ps5"\n',
         encoding="utf-8",
     )
 
+    # Stage writable copy of bundled third_party/volk into work_dir so AppImage stays read-only
     volk_dir = work_dir / "deps" / "volk"
+    volk_dir.mkdir(parents=True, exist_ok=True)
+    for fn in ("volk.h", "volk.c"):
+        src_v = VOLK_SRC_DIR / fn
+        dst_v = volk_dir / fn
+        if src_v.is_file() and not dst_v.is_file():
+            shutil.copy2(src_v, dst_v)
     volk_c = volk_dir / "volk.c"
     if volk_c.is_file():
         vc_txt = volk_c.read_text(encoding="utf-8")
@@ -142,13 +164,17 @@ def compile_tu(
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--work-dir", type=Path, default=WORK_DEFAULT)
+    ap.add_argument("--sdk-dir", type=Path, default=None, help="PS5 Homebrew SDK root (ps5-kit)")
+    ap.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "out" / "PPSA99206", help="Output PS5 title directory")
+    ap.add_argument("--storage", default="/mnt/ext1", help="Target PS5 storage root (default: /mnt/ext1)")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--compile-only", action="store_true", help="Compile runtime TUs and report status without linking")
     args = ap.parse_args()
 
-    clang = SDK_ROOT / "tools" / "bin" / "clang"
-    sysroot = SDK_ROOT / "kit" / "sdk"
-    stage_inc, gen_dir, volk_dir = stage_headers(args.work_dir)
+    sdk_root = _resolve_sdk(args.sdk_dir)
+    clang = sdk_root / "tools" / "bin" / "clang"
+    sysroot = sdk_root / "kit" / "sdk"
+    stage_inc, gen_dir, volk_dir = stage_headers(args.work_dir, storage_root=args.storage)
     nvn_inc = UPSTREAM / "runtime" / "src" / "gfx" / "nvn" / "third_party"
 
     common_flags = [
@@ -272,8 +298,8 @@ def main() -> int:
         return 1 if failures else 0
 
     # ---- Link llvm-pie.elf + ps5-native-tool link + self --sign ----
-    kit = SDK_ROOT / "kit"
-    tools = SDK_ROOT / "tools" / "bin"
+    kit = sdk_root / "kit"
+    tools = sdk_root / "tools" / "bin"
     info = json.loads((kit / "kit.json").read_text(encoding="utf-8"))
     place = lambda s: s.replace("{kit}", str(kit))
     lk = info["link"]
@@ -290,13 +316,13 @@ def main() -> int:
         str(sdk_lib / "libc++.a"),
         str(sdk_lib / "libc++abi.a"),
     ]
-    builtins = next((SDK_ROOT / "tools" / "lib").rglob("libclang_rt.builtins-x86_64.a"), None)
+    builtins = next((sdk_root / "tools" / "lib").rglob("libclang_rt.builtins-x86_64.a"), None)
     if builtins:
         cxx_libs.append(str(builtins))
 
     stubs = [str(kit / "lib" / "stubs" / n) for n in ("libSceAgc.so", "libSceAgcDriver.so")]
-    build_dir = PROJECT_ROOT / "build" / "fefw_ps5"
-    out_dir = PROJECT_ROOT / "out" / "PPSA99206"
+    build_dir = args.work_dir / "ps5_link"
+    out_dir = args.out_dir.expanduser().resolve()
     build_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -403,6 +429,31 @@ def main() -> int:
         [str(tools / "ps5-native-tool"), "self", "--inspect", "--file", str(eboot_bin)],
         check=True,
     )
+
+    # Stage sce_module/libc.prx & clean sce_sys/param.json into out_dir
+    sce_mod_out = out_dir / "sce_module"
+    sce_sys_out = out_dir / "sce_sys"
+    sce_mod_out.mkdir(parents=True, exist_ok=True)
+    sce_sys_out.mkdir(parents=True, exist_ok=True)
+    libc_src = kit / "title" / "sce_module" / "libc.prx"
+    if libc_src.is_file():
+        shutil.copy2(libc_src, sce_mod_out / "libc.prx")
+    param_tpl = kit / "title" / "sce_sys" / "param.json"
+    if param_tpl.is_file():
+        param = json.loads(param_tpl.read_text(encoding="utf-8-sig"))
+        param["titleId"] = "PPSA99206"
+        param["conceptId"] = "99206"
+        param["contentId"] = "UP9000-PPSA99206_00-PS5FEFW000000001"
+        param["attribute3"] = 0x140040
+        param.setdefault("kernel", {})["flexibleMemorySize"] = 1073741824
+        param["localizedParameters"] = {
+            "defaultLanguage": "en-US",
+            "en-US": {"titleName": "Fire Emblem: Fortune's Weave"},
+            "es-MX": {"titleName": "Fire Emblem: Fortune's Weave"},
+            "es-ES": {"titleName": "Fire Emblem: Fortune's Weave"},
+        }
+        (sce_sys_out / "param.json").write_text(json.dumps(param, indent=2) + "\n", encoding="utf-8")
+
     print(f"[OK] Built signed FEFW PS5 FSELF: {eboot_bin} ({eboot_bin.stat().st_size / (1024*1024):.2f} MiB)", flush=True)
     return 0
 
