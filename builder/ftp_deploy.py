@@ -374,6 +374,10 @@ def deploy_title_update(
         if ini_src.is_file():
             dirs.append(assert_safe_remote(data_root))
             plan.append((ini_src, _assert_writable_remote(f"{data_root}/{INI_NAME}")))
+        ob_src = resolved_title / "ObeliskChamber.ini"
+        if ob_src.is_file() and INI_NAME != "ObeliskChamber.ini":
+            dirs.append(assert_safe_remote(data_root))
+            plan.append((ob_src, _assert_writable_remote(f"{data_root}/ObeliskChamber.ini")))
 
     dedup_dirs = list(dict.fromkeys(dirs))
     if dry_run:

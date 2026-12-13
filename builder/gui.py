@@ -497,6 +497,7 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "chk_upd_art": f"Update Cover/Art (icon0.png, 4K pic0/pic1.dds, param.json + appmeta/{TITLE_ID})",
         "chk_upd_ini": f"Update {INI_NAME}",
         "btn_push_update": "Send Update Only to PS5",
+        "btn_build_push_update": "Build & Push Update (eboot.bin + INI)",
         "card_saves_title": "Save Game Manager (Import / Export · Per-User PS5)",
         "card_saves_hint": f"Export or import Switch/PC-compatible saves under /data/{DATA_SLUG}/saves/user_<uid>/. Always close the game on PS5 before importing (an automatic local .zip backup is created first).",
         "btn_refresh_saves": "Scan Profiles",
@@ -647,6 +648,7 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "chk_upd_art": f"Actualizar Portada/Arte (icon0.png, 4K pic0/pic1.dds, param.json + appmeta/{TITLE_ID})",
         "chk_upd_ini": f"Actualizar {INI_NAME}",
         "btn_push_update": "Enviar Solo Actualización al PS5",
+        "btn_build_push_update": "Compilar y Enviar Update (eboot.bin + INI)",
         "card_saves_title": "Gestor de Partidas / Save Games (Importar / Exportar por Usuario)",
         "card_saves_hint": f"Exporta o importa partidas compatibles con Switch/PC en /data/{DATA_SLUG}/saves/user_<uid>/. Cierra siempre el juego en tu PS5 antes de importar (se crea un respaldo local .zip automático antes de sobrescribir).",
         "btn_refresh_saves": "Detectar Perfiles",
@@ -712,22 +714,35 @@ def _load_saved_lang(default: str = "en") -> str:
     return default
 
 
-def _save_lang(lang: str) -> None:
-    if lang not in UI_STRINGS:
-        return
+def _load_prefs() -> dict[str, Any]:
+    try:
+        p = _prefs_path()
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_prefs(**updates: Any) -> None:
     try:
         p = _prefs_path()
         p.parent.mkdir(parents=True, exist_ok=True)
-        data: dict[str, Any] = {}
-        if p.is_file():
-            try:
-                data = json.loads(p.read_text(encoding="utf-8"))
-            except Exception:
-                data = {}
-        data["lang"] = lang
+        data = _load_prefs()
+        for k, v in updates.items():
+            if v is not None:
+                data[k] = v
         p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     except Exception:
         pass
+
+
+def _save_lang(lang: str) -> None:
+    if lang not in UI_STRINGS:
+        return
+    _save_prefs(lang=lang)
 
 
 def _build_qt_classes() -> Any:
@@ -1309,6 +1324,7 @@ def _build_qt_classes() -> Any:
             self.resize(1220, 800)
             self.setMinimumSize(1040, 680)
             self._build_ui()
+            self._restore_prefs()
             self._apply_lang()
             self._select_page(0)
             self._select_mods_subtab(0)
@@ -2070,13 +2086,20 @@ def _build_qt_classes() -> Any:
             upd_opts.addWidget(self.chk_upd_ini)
             upd_opts.addStretch(1)
 
+            upd_btn_row = QHBoxLayout()
+            self.btn_build_push_update = QPushButton()
+            self.btn_build_push_update.setObjectName("PrimaryBtn")
+            self.btn_build_push_update.clicked.connect(self._on_build_and_push_update)
             self.btn_push_update = QPushButton()
             self.btn_push_update.clicked.connect(self._on_push_update)
+            upd_btn_row.addWidget(self.btn_build_push_update)
+            upd_btn_row.addWidget(self.btn_push_update)
+            upd_btn_row.addStretch(1)
 
             ub_lay.addWidget(self.c_upd_hint)
             ub_lay.addLayout(det_row)
             ub_lay.addLayout(upd_opts)
-            ub_lay.addWidget(self.btn_push_update, 0, Qt.AlignmentFlag.AlignLeft)
+            ub_lay.addLayout(upd_btn_row)
             self._upd_body.setVisible(False)
             u_lay.addWidget(self._upd_body)
             lay.addWidget(c_upd)
@@ -2329,6 +2352,7 @@ def _build_qt_classes() -> Any:
             self.chk_upd_art.setText(t["chk_upd_art"])
             self.chk_upd_ini.setText(t["chk_upd_ini"])
             self.btn_push_update.setText(t["btn_push_update"])
+            self.btn_build_push_update.setText(t["btn_build_push_update"])
             self.c_saves_title.setText(t["card_saves_title"])
             self.btn_toggle_saves.setText(f"{'▾' if self._saves_expanded else '▸'}  {t['card_saves_title']}")
             self.c_saves_hint.setText(t["card_saves_hint"])
@@ -2505,6 +2529,7 @@ def _build_qt_classes() -> Any:
                 self.btn_apply_art,
                 self.btn_push_art_ps5,
                 self.btn_detect_game,
+                self.btn_build_push_update,
                 self.btn_push_update,
                 self.btn_connect_sb,
                 self.btn_lang_es,
@@ -3153,6 +3178,46 @@ def _build_qt_classes() -> Any:
             self._worker.failed.connect(self._on_task_failed)
             self._worker.start()
 
+        def _restore_prefs(self) -> None:
+            prefs = _load_prefs()
+            gd = str(prefs.get("game_dir", "")).strip()
+            if gd and Path(gd).exists():
+                self.game_edit.setText(gd)
+            od = str(prefs.get("out_dir", "")).strip()
+            if od:
+                self.out_edit.setText(od)
+            cov = str(prefs.get("cover_image", "")).strip()
+            if cov and Path(cov).is_file():
+                self.cover_edit.setText(cov)
+            ip = str(prefs.get("ps5_ip", "")).strip()
+            if ip:
+                self.ip_edit.setText(ip)
+            try:
+                port = int(prefs.get("ps5_port", 2121))
+                if 1 <= port <= 65535:
+                    self.port_spin.setValue(port)
+            except Exception:
+                pass
+            st = str(prefs.get("storage_root", "")).strip()
+            if st:
+                self._storage_root = normalize_storage_root(st)
+                idx = self.storage_combo.findData(self._storage_root)
+                if idx >= 0:
+                    self.storage_combo.setCurrentIndex(idx)
+            if "use_ffpkg" in prefs:
+                self.chk_ffpkg.setChecked(bool(prefs["use_ffpkg"]))
+
+        def _persist_current_prefs(self) -> None:
+            _save_prefs(
+                game_dir=self.game_edit.text().strip(),
+                out_dir=self.out_edit.text().strip(),
+                cover_image=self.cover_edit.text().strip(),
+                ps5_ip=self.ip_edit.text().strip(),
+                ps5_port=int(self.port_spin.value()),
+                storage_root=self._storage_root,
+                use_ffpkg=self.chk_ffpkg.isChecked(),
+            )
+
         def _on_detect_installed(self, *, silent: bool = False) -> None:
             if self._is_busy():
                 return
@@ -3177,9 +3242,13 @@ def _build_qt_classes() -> Any:
                     idx = self.storage_combo.findData(self._storage_root)
                     if idx >= 0:
                         self.storage_combo.setCurrentIndex(idx)
+                    # Auto-expand Fast Update card whenever the title is detected on PS5
+                    self._upd_expanded = True
+                    self._upd_body.setVisible(True)
+                    self._persist_current_prefs()
                     self._log(
                         f"[ps5] Auto-detected existing {info.title_id} at {info.title_root} "
-                        f"(appmeta={'yes' if info.has_appmeta else 'no'}, ffpkg={'yes' if info.has_ffpkg else 'no'})."
+                        f"(appmeta={'yes' if info.has_appmeta else 'no'}, ffpkg={'yes' if info.has_ffpkg else 'no'}) — Fast Update ready!"
                     )
                 elif not silent:
                     self._log(f"[ps5] {TITLE_ID} not found on connected PS5 drives.")
@@ -3196,11 +3265,84 @@ def _build_qt_classes() -> Any:
             self._push_incremental_update(update_eboot=False, update_artwork=True, update_ini=False)
 
         def _on_push_update(self) -> None:
+            self._persist_current_prefs()
             self._push_incremental_update(
                 update_eboot=self.chk_upd_eboot.isChecked(),
                 update_artwork=self.chk_upd_art.isChecked(),
                 update_ini=self.chk_upd_ini.isChecked(),
             )
+
+        def _on_build_and_push_update(self) -> None:
+            """1-click: rebuild ONLY eboot.bin + ObeliskChamber.ini and push to detected PS5 install."""
+            if self._is_busy():
+                return
+            host = self.ip_edit.text().strip()
+            dry_run = self.chk_dry_run.isChecked()
+            if not dry_run and not host:
+                self._select_page(3)
+                QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_ip"])
+                return
+            err_key = validate_decrypted_input(self.game_edit.text())
+            if err_key is not None:
+                self._select_page(0)
+                QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang][err_key])
+                return
+            self._persist_current_prefs()
+            game_source = Path(self.game_edit.text().strip()).expanduser()
+            title_dir = Path(self.out_edit.text().strip() or str(default_title_dir()))
+            port = int(self.port_spin.value())
+            storage_root = (
+                self._installed_info.storage_root if self._installed_info is not None else self._storage_root
+            )
+            res = str(self.res_combo.currentData() or DEFAULT_RES)
+            hz = int(self.fps_combo.currentData() or DEFAULT_FPS_CAP)
+            hud_pos = str(self.hud_pos_combo.currentData() or DEFAULT_HUD_POS)
+            fps_hud = hud_pos != "off"
+            update_art = self.chk_upd_art.isChecked() and (title_dir / "sce_sys" / "icon0.png").is_file()
+            self._set_busy(True, label=f"Build + Update {TITLE_ID}...")
+
+            def _do_build_upd(emit: Callable[[int, str], None]) -> Any:
+                target_root = storage_root
+                if not dry_run and self._installed_info is None:
+                    emit(5, f"[ps5] Auto-detecting {TITLE_ID} on {host}:{port}...")
+                    detected = detect_installed_title(host, port)
+                    if detected is not None:
+                        target_root = detected.storage_root
+                        emit(10, f"[ps5] Found {TITLE_ID} at {detected.title_root}")
+                emit(15, f"[update] Rebuilding eboot.bin + INI (skipping RomFS/shaders/artwork)...")
+                run_build_pipeline(
+                    game_dir=game_source,
+                    title_dir=title_dir,
+                    res=res,
+                    hz=hz,
+                    frame_gen="off",
+                    fps_hud=fps_hud,
+                    fps_hud_pos=hud_pos,
+                    storage_root=target_root,
+                    include_prompts=False,
+                    include_shaders=False,
+                    eboot_only=True,
+                    log_cb=lambda m: emit(55, m),
+                )
+                emit(80, f"[ftp] Pushing eboot.bin + INI update to {host}:{port} ({target_root})...")
+                return deploy_title_update(
+                    host,
+                    port,
+                    title_dir,
+                    storage_root=target_root,
+                    update_eboot=True,
+                    update_artwork=update_art,
+                    update_ini=True,
+                    sync_appmeta=True,
+                    dry_run=dry_run,
+                    progress_cb=lambda m: emit(90, m),
+                )
+
+            self._worker = TaskWorker(_do_build_upd)
+            self._worker.progress.connect(self._on_progress)
+            self._worker.finished_ok.connect(self._on_deploy_done)
+            self._worker.failed.connect(self._on_task_failed)
+            self._worker.start()
 
         def _push_incremental_update(
             self,
@@ -3515,19 +3657,23 @@ def _build_qt_classes() -> Any:
                     )
                     QMessageBox.warning(self, TITLE_ID, msg)
                     return
+            title_dir = Path(self.out_edit.text().strip() or str(default_title_dir()))
             cover_txt = self.cover_edit.text().strip()
             logo_txt = self.logo_edit.text().strip()
-            if not (cover_txt and Path(cover_txt).is_file()):
+            has_existing_art = (title_dir / "sce_sys" / "icon0.png").is_file() and (
+                title_dir / "sce_sys" / "pic0.dds"
+            ).is_file()
+            if not (cover_txt and Path(cover_txt).is_file()) and not has_existing_art:
                 self._select_page(1)
                 self._log(f"[warn] {UI_STRINGS[self._lang]['err_need_cover_logo']}")
                 QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_need_cover_logo"])
                 return
+            self._persist_current_prefs()
             if deploy_after and not self.chk_dry_run.isChecked() and not self.ip_edit.text().strip():
                 self._select_page(3)
                 QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_ip"])
                 return
 
-            title_dir = Path(self.out_edit.text().strip() or str(default_title_dir()))
             res = str(self.res_combo.currentData() or DEFAULT_RES)
             res_label = self.res_combo.currentText()
             hz = int(self.fps_combo.currentData() or DEFAULT_FPS_CAP)
@@ -3548,7 +3694,7 @@ def _build_qt_classes() -> Any:
                     f"• Botones: {self.layout_combo.currentText()}\n"
                     f"• Empaquetado: {pkg_txt}\n"
                     f"• Shaders offline SPIR-V: Incluidos (obligatorio)\n"
-                    f"• Portada 4K: {Path(cover_txt).name}\n"
+                    f"• Portada 4K: {Path(cover_txt).name if cover_txt else '(existente en sce_sys/)'}\n"
                 )
                 if deploy_after:
                     summary += (
@@ -3566,7 +3712,7 @@ def _build_qt_classes() -> Any:
                     f"• Prompts: {self.layout_combo.currentText()}\n"
                     f"• Packaging: {pkg_txt}\n"
                     f"• Offline SPIR-V Shaders: Included (mandatory)\n"
-                    f"• 4K Cover Art: {Path(cover_txt).name}\n"
+                    f"• 4K Cover Art: {Path(cover_txt).name if cover_txt else '(existing in sce_sys/)'}\n"
                 )
                 if deploy_after:
                     summary += (
@@ -3582,11 +3728,15 @@ def _build_qt_classes() -> Any:
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             ) != QMessageBox.StandardButton.Yes:
                 return
-            artwork_opts = ArtworkOptions(
-                cover_image=Path(cover_txt),
-                logo_image=Path(logo_txt) if (logo_txt and Path(logo_txt).is_file()) else None,
-                overlay_logo_on_icon=self.chk_logo_icon.isChecked(),
-                overlay_logo_on_pic0=self.chk_logo_pic0.isChecked(),
+            artwork_opts = (
+                ArtworkOptions(
+                    cover_image=Path(cover_txt),
+                    logo_image=Path(logo_txt) if (logo_txt and Path(logo_txt).is_file()) else None,
+                    overlay_logo_on_icon=self.chk_logo_icon.isChecked(),
+                    overlay_logo_on_pic0=self.chk_logo_pic0.isChecked(),
+                )
+                if (cover_txt and Path(cover_txt).is_file())
+                else None
             )
             self._set_busy(True, label="PS5 Build...")
 

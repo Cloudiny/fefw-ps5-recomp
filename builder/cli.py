@@ -552,6 +552,7 @@ def _run_fefw_switch2_pipeline(
     jobs: int | None,
     artwork_options: ArtworkOptions | None,
     build_ffpkg_out: Path | None,
+    eboot_only: bool = False,
     log_cb=None,
 ) -> Path:
     """Self-contained Switch 2 → PS5 pipeline for Fire Emblem: Fortune's Weave (PPSA99206)."""
@@ -689,6 +690,10 @@ def _run_fefw_switch2_pipeline(
     )
     shutil.copy2(ini_path, title_dir / INI_NAME)
     _log(f"[ini] Wrote {ini_path} (storage={norm_storage}, res={res}, hz={hz}, hud={fps_hud_pos if fps_hud else 'off'})")
+
+    if eboot_only:
+        _log("[update] eboot_only=True — skipping RomFS .nup, shaders, and cover artwork.")
+        return title_dir / "eboot.bin"
 
     staged_exefs = title_dir / "game" / "exefs"
     staged_exefs.mkdir(parents=True, exist_ok=True)
@@ -838,6 +843,7 @@ def run_build_pipeline(
     artwork_options: ArtworkOptions | None = None,
     keys_path: Path | None = None,
     build_ffpkg_out: Path | None = None,
+    eboot_only: bool = False,
     log_cb=None,
 ) -> Path:
     """Build full PS5 FSELF, offline shader cache, INI config, 4K BC7 artwork, and PS prompts."""
@@ -905,6 +911,7 @@ def run_build_pipeline(
             jobs=jobs,
             artwork_options=artwork_options,
             build_ffpkg_out=build_ffpkg_out,
+            eboot_only=eboot_only,
             log_cb=log_cb,
         )
 
