@@ -495,6 +495,7 @@ def _write_fefw_runtime_ini(
         "[fs]\n"
         f"exefs = {data_root}/game/exefs\n"
         f"romfs = {data_root}/game/fefw.nup\n"
+        f"save_dir = {data_root}/saves\n"
         "\n"
         "[nvn]\n"
         f"shader_cache = {data_root}/shader_cache/spirv\n"
@@ -557,6 +558,11 @@ def _run_fefw_switch2_pipeline(
     if py_env.get("PYTHONPATH"):
         py_parts.append(py_env["PYTHONPATH"])
     py_env["PYTHONPATH"] = os.pathsep.join(py_parts)
+
+    # Keep all build intermediates strictly inside <title_dir>/.work (never polluting repo root)
+    work_root = title_dir / ".work"
+    work_root.mkdir(parents=True, exist_ok=True)
+    sub_cwd = work_root
 
     # 1. Prepare uncompressed ExeFS (decompresses ZBIC main NSO)
     prep_exefs = sub_cwd / "exefs"

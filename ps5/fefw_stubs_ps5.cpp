@@ -222,6 +222,7 @@ static void fefw_ps5_early_boot_init(void) {
     std::snprintf(exit_p, sizeof(exit_p), "%s/logs/ps5_exit.log", root);
     std::snprintf(early_p, sizeof(early_p), "%s/logs/ps5_early.log", root);
     (void)chdir(root);
+    setenv("APPDATA", root, 0);
     setenv("NXRT_INI", ini_p, 0);
     setenv("NXRT_LOG", log_p, 0);
     /* PS5 RADV NAVI21 stability & Switch 2 Wave32 parity (prevents NGG-cull/uninit-VRAM GPU hangs) */
