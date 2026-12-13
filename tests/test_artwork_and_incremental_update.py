@@ -184,3 +184,23 @@ def test_fefw_loose_file_deploy_plan(tmp_path: Path) -> None:
     assert "/mnt/ext1/fefw-ps5/game/fefw.nup" in res.uploaded
     assert "/mnt/ext1/fefw-ps5/shader_cache/spirv.preload.pack" in res.uploaded
     assert "/mnt/ext1/fefw-ps5/shader_cache/spirv/results.tsv" in res.uploaded
+
+
+def test_fefw_runtime_ini_zero_drift_keys(tmp_path: Path) -> None:
+    """Verify ObeliskChamber.ini writes exact [fefw]/[gfx]/[upscale]/[ps5]/[fs] keys."""
+    from builder.cli import _write_fefw_runtime_ini
+
+    ini = _write_fefw_runtime_ini(
+        tmp_path / "ObeliskChamber.ini",
+        storage_root="/mnt/ext1",
+        res="2560x1440",
+        hz=60,
+        fps_hud=True,
+        fps_hud_pos="top_center",
+    )
+    txt = ini.read_text(encoding="utf-8")
+    assert "save_dir = /mnt/ext1/fefw-ps5/saves" in txt
+    assert "[fefw]\noutput = 3840x2160\nrender = 2560x1440\nfps60 = true\nfps120 = false" in txt
+    assert "[gfx]\nastc_gpu = on\ngpu_checkpoints = false" in txt
+    assert "[upscale]\nmode = fsr1\nsharpness = 0.80" in txt
+    assert "[ps5]\nfps_hud_pos = 2" in txt
