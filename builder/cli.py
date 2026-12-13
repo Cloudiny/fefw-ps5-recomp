@@ -452,23 +452,27 @@ _FEFW_MODULES: tuple[tuple[str, int, int, int], ...] = (
 )
 
 
-def _locate_switch2_exefs_romfs(game_dir: Path) -> tuple[Path, Path]:
+def _locate_switch2_exefs_romfs(game_dir: Path, *, require_romfs: bool = True) -> tuple[Path, Path]:
     """Locate decrypted ``exefs/`` and ``romfs/`` inside *game_dir* (Switch 2 layouts)."""
     for cand in (
         game_dir,
+        game_dir / "game",
         game_dir / "program" / "1",
         game_dir / "v131072",
     ):
-        if (cand / "exefs" / "main").is_file() and (cand / "romfs").is_dir():
+        if (cand / "exefs" / "main").is_file() and (not require_romfs or (cand / "romfs").is_dir()):
             return cand / "exefs", cand / "romfs"
+    # Direct exefs folder passed
+    if (game_dir / "main").is_file() and not require_romfs:
+        return game_dir, game_dir.parent / "romfs"
     # Check updates/<highest>/exefs + romfs
     updates = game_dir / "updates"
     if updates.is_dir():
         for sub in sorted(updates.iterdir(), reverse=True):
-            if (sub / "exefs" / "main").is_file() and (sub / "romfs").is_dir():
+            if (sub / "exefs" / "main").is_file() and (not require_romfs or (sub / "romfs").is_dir()):
                 return sub / "exefs", sub / "romfs"
     raise FileNotFoundError(
-        f"Could not find decrypted exefs/main + romfs/ under {game_dir}."
+        f"Could not find decrypted exefs/main" + (" + romfs/" if require_romfs else "") + f" under {game_dir}."
     )
 
 
@@ -561,7 +565,7 @@ def _run_fefw_switch2_pipeline(
             log_cb(msg)
 
     worker_jobs = str(jobs or max(1, (os.cpu_count() or 4) - 2))
-    exefs_src, romfs_src = _locate_switch2_exefs_romfs(game_dir)
+    exefs_src, romfs_src = _locate_switch2_exefs_romfs(game_dir, require_romfs=not eboot_only)
     upstream = PROJECT_ROOT / "third_party" / "upstream"
 
     # Build clean PYTHONPATH for bundled upstream tools + AppImage _pydeps (pop PYTHONSAFEPATH per Rule §1.3)

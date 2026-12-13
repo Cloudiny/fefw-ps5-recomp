@@ -3282,14 +3282,19 @@ def _build_qt_classes() -> Any:
                 self._select_page(3)
                 QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_ip"])
                 return
-            err_key = validate_decrypted_input(self.game_edit.text())
-            if err_key is not None:
+            title_dir = Path(self.out_edit.text().strip() or str(default_title_dir()))
+            game_txt = self.game_edit.text().strip()
+            if game_txt and Path(game_txt).expanduser().exists():
+                game_source = Path(game_txt).expanduser()
+            elif (title_dir / "game" / "exefs" / "main").is_file():
+                game_source = title_dir / "game"
+            elif (title_dir / ".work" / "exefs" / "main").is_file():
+                game_source = title_dir / ".work"
+            else:
                 self._select_page(0)
-                QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang][err_key])
+                QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_game"])
                 return
             self._persist_current_prefs()
-            game_source = Path(self.game_edit.text().strip()).expanduser()
-            title_dir = Path(self.out_edit.text().strip() or str(default_title_dir()))
             port = int(self.port_spin.value())
             storage_root = (
                 self._installed_info.storage_root if self._installed_info is not None else self._storage_root
