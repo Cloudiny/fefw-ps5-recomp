@@ -1136,7 +1136,39 @@ typedef struct _PROCESSOR_NUMBER {
     BYTE Number;
     BYTE Reserved;
 } PROCESSOR_NUMBER, *PPROCESSOR_NUMBER;
-static inline LANGID GetUserDefaultUILanguage(void) { return 0x0409u; /* en-US */ }
+#ifdef __PROSPERO__
+#ifdef __cplusplus
+extern "C"
+#endif
+int32_t sceSystemServiceParamGetInt(int32_t param_id, int32_t *value);
+#endif
+static inline LANGID GetUserDefaultUILanguage(void) {
+#ifdef __PROSPERO__
+    int32_t ps5_lang = -1;
+    if (sceSystemServiceParamGetInt(1, &ps5_lang) == 0) {
+        switch (ps5_lang) {
+            case 0:  return 0x0411u; /* Japanese */
+            case 1:  return 0x0409u; /* English (US) */
+            case 2:  return 0x040cu; /* French */
+            case 3:  return 0x0c0au; /* Spanish (Spain) */
+            case 4:  return 0x0407u; /* German */
+            case 5:  return 0x0410u; /* Italian */
+            case 6:  return 0x0413u; /* Dutch */
+            case 7:  return 0x0816u; /* Portuguese (Portugal) */
+            case 8:  return 0x0419u; /* Russian */
+            case 9:  return 0x0412u; /* Korean */
+            case 10: return 0x0404u; /* Traditional Chinese */
+            case 11: return 0x0804u; /* Simplified Chinese */
+            case 18: return 0x0809u; /* English (UK) */
+            case 20: return 0x080au; /* Spanish (Latin America) */
+            case 21: return 0x0c0cu; /* French (Canada) */
+            case 22: return 0x0416u; /* Portuguese (Brazil) */
+            default: break;
+        }
+    }
+#endif
+    return 0x0409u; /* en-US fallback */
+}
 static inline BOOL QueryThreadCycleTime(HANDLE h, ULONG64 *cycles) {
     (void)h;
     if (cycles) { LARGE_INTEGER c; QueryPerformanceCounter(&c); *cycles = (ULONG64)c.QuadPart; }

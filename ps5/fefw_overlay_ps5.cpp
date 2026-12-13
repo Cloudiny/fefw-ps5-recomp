@@ -147,6 +147,7 @@ struct Overlay::Impl {
     int fps_idx = 1;       /* 0=30, 1=60, 2=Uncapped */
     int upscale_idx = 0;   /* 0=Off, 1=FSR 1 (EASU+RCAS), 2=NIS */
     int sharp_pct = 80;    /* 0..100 % */
+    int lang_idx = 0;      /* 0=Auto (PS5), 1=es-419, 2=es, 3=en-US, ... */
     int audio_vol = 100;   /* 0..100 % */
     bool show_frametime = true;
     int selected_row = 0;
@@ -418,6 +419,28 @@ struct Overlay::Impl {
                 (void)config_write("upscale", "sharpness", sb);
             }
 
+            static constexpr const char *kLangLabels[12] = {
+                "Auto (PS5 System)",
+                "Espanol (Latinoamerica)",
+                "Espanol (Espana)",
+                "English (US)",
+                "English (UK)",
+                "Francais",
+                "Deutsch",
+                "Italiano",
+                "Japanese (ja)",
+                "Korean (ko)",
+                "Chinese Simplified (zh-Hans)",
+                "Chinese Traditional (zh-Hant)",
+            };
+            static constexpr const char *kLangKeys[12] = {
+                "", "es-419", "es", "en-US", "en-GB", "fr", "de", "it", "ja", "ko", "zh-Hans", "zh-Hant",
+            };
+            if (ImGui::Combo("Language (Restart)", &lang_idx, kLangLabels, 12)) {
+                (void)config_write("system", "language", kLangKeys[std::clamp(lang_idx, 0, 11)]);
+                status_msg = "Language saved to ObeliskChamber.ini (applies on restart).";
+            }
+
             ImGui::Spacing();
             ImGui::TextColored(gold, "FPS HUD");
             ImGui::Separator();
@@ -483,6 +506,14 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
         else if (um == "nis") s.upscale_idx = 2;
         else s.upscale_idx = 0;
         s.sharp_pct = static_cast<int>(std::clamp(config_get_double("upscale", "sharpness", 0.8), 0.0, 1.0) * 100.0 + 0.5);
+        static constexpr const char *kInitLangKeys[12] = {
+            "", "es-419", "es", "en-US", "en-GB", "fr", "de", "it", "ja", "ko", "zh-Hans", "zh-Hant",
+        };
+        const std::string cur_lang = config_get_str("system", "language", "");
+        s.lang_idx = 0;
+        for (int li = 1; li < 12; ++li) {
+            if (cur_lang == kInitLangKeys[li]) { s.lang_idx = li; break; }
+        }
     }
 
     IMGUI_CHECKVERSION();
