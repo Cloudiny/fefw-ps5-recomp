@@ -191,27 +191,58 @@ extern "C" void fefw_ps5_install_sig_handlers(void) {
     }
 }
 
+static const char *fefw_ps5_resolve_data_root(void) {
+    static char buf[256];
+    if (buf[0]) return buf;
+    const char *fallback = "/mnt/ext1/fefw-ps5";
+    FILE *fp = std::fopen("/app0/fefw_data_root.txt", "r");
+    if (fp) {
+        if (std::fgets(buf, sizeof(buf), fp)) {
+            size_t n = std::strlen(buf);
+            while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == '/' || buf[n - 1] == ' ')) {
+                buf[--n] = '\0';
+            }
+        }
+        std::fclose(fp);
+    }
+    if (buf[0] != '/') {
+        std::snprintf(buf, sizeof(buf), "%s", fallback);
+    }
+    return buf;
+}
+
 __attribute__((constructor(101)))
 static void fefw_ps5_early_boot_init(void) {
     (void)sceSystemServiceHideSplashScreen();
-    (void)chdir("/mnt/ext1/fefw-ps5");
-    setenv("NXRT_INI", "/mnt/ext1/fefw-ps5/ObeliskChamber.ini", 0);
-    setenv("NXRT_LOG", "/mnt/ext1/fefw-ps5/logs/fefw_boot.log", 0);
+    const char *root = fefw_ps5_resolve_data_root();
+    char ini_p[320], log_p[320], crash_p[320], exit_p[320], early_p[320];
+    std::snprintf(ini_p, sizeof(ini_p), "%s/ObeliskChamber.ini", root);
+    std::snprintf(log_p, sizeof(log_p), "%s/logs/fefw_boot.log", root);
+    std::snprintf(crash_p, sizeof(crash_p), "%s/logs/ps5_crash.log", root);
+    std::snprintf(exit_p, sizeof(exit_p), "%s/logs/ps5_exit.log", root);
+    std::snprintf(early_p, sizeof(early_p), "%s/logs/ps5_early.log", root);
+    (void)chdir(root);
+    setenv("NXRT_INI", ini_p, 0);
+    setenv("NXRT_LOG", log_p, 0);
     /* PS5 RADV NAVI21 stability & Switch 2 Wave32 parity (prevents NGG-cull/uninit-VRAM GPU hangs) */
     setenv("RADV_DEBUG", "nonggc,zerovram", 0);
     setenv("RADV_PERFTEST", "cswave32,pswave32,gewave32", 0);
-    g_ps5_crash_fd = open("/mnt/ext1/fefw-ps5/logs/ps5_crash.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    g_ps5_crash_fd = open(crash_p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     fefw_ps5_install_sig_handlers();
     std::set_terminate([]() {
         const char *m = "[fefw-ps5] std::terminate() called!\n";
-        int fd = open("/mnt/ext1/fefw-ps5/logs/ps5_crash.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        char cp[320];
+        std::snprintf(cp, sizeof(cp), "%s/logs/ps5_crash.log", fefw_ps5_resolve_data_root());
+        int fd = open(cp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) { (void)write(fd, m, std::strlen(m)); close(fd); }
         nxrt::log_flush();
         _exit(99);
     });
     std::atexit([]() {
         const char *m = "[fefw-ps5] atexit() called (normal exit)\n";
-        int fd = open("/mnt/ext1/fefw-ps5/logs/ps5_exit.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        char ep[320];
+        std::snprintf(ep, sizeof(ep), "%s/logs/ps5_exit.log", fefw_ps5_resolve_data_root());
+        int fd = open(ep, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) { (void)write(fd, m, std::strlen(m)); close(fd); }
         nxrt::log_flush();
     });
@@ -219,7 +250,7 @@ static void fefw_ps5_early_boot_init(void) {
     if (pthread_create(&wt, nullptr, fefw_ps5_exit_watcher, nullptr) == 0) {
         pthread_detach(wt);
     }
-    FILE *fp = std::fopen("/mnt/ext1/fefw-ps5/logs/ps5_early.log", "w");
+    FILE *fp = std::fopen(early_p, "w");
     if (fp) {
         std::fputs("[fefw-ps5] early constructor OK (sig handlers installed), entering main()\n", fp);
         std::fflush(fp);

@@ -752,6 +752,19 @@ def _build_full_upload_plan(
             upload_ini.write_text(rewritten, encoding="utf-8", newline="\n")
         plan.append((upload_ini, _assert_writable_remote(f"{data_root}/{INI_NAME}")))
 
+    obelisk_ini = title_dir / "ObeliskChamber.ini"
+    if obelisk_ini.is_file() and INI_NAME != "ObeliskChamber.ini":
+        upload_ob = obelisk_ini
+        if stage_dir is not None:
+            raw_ob = obelisk_ini.read_text(encoding="utf-8")
+            for other_root in SUPPORTED_STORAGE_ROOTS:
+                _, other_data = storage_paths(other_root)
+                if other_data != data_root:
+                    raw_ob = raw_ob.replace(f"{other_data}/", f"{data_root}/").replace(other_data, data_root)
+            upload_ob = stage_dir / "ObeliskChamber.ini"
+            upload_ob.write_text(raw_ob, encoding="utf-8", newline="\n")
+        plan.append((upload_ob, _assert_writable_remote(f"{data_root}/ObeliskChamber.ini")))
+
     romfs_idx = title_dir / "romfs-index.bin"
     if romfs_idx.is_file():
         plan.append((romfs_idx, _assert_writable_remote(f"{data_root}/romfs-index.bin")))
@@ -787,48 +800,67 @@ def _build_full_upload_plan(
         plan.extend(prompt_uploads)
 
     if include_shaders:
-        # Support nxrt Switch 2 shader_cache.preload.pack + shader_cache/results.tsv
-        preload_pack: Path | None = None
-        results_tsv: Path | None = None
-        shader_cands: list[Path] = []
-        if shader_cache_dir is not None:
-            sc = Path(shader_cache_dir)
-            shader_cands.extend([sc, sc.parent])
-        shader_cands.extend([title_dir, title_dir / ".work", title_dir / "shader_cache"])
-        for base in shader_cands:
-            cand_pack = base if (base.is_file() and base.name.endswith(".preload.pack")) else (base / "shader_cache.preload.pack")
-            if cand_pack.is_file():
-                preload_pack = cand_pack
-                for tsv_c in (
-                    cand_pack.parent / "shader_cache" / "results.tsv",
-                    cand_pack.parent / "results.tsv",
-                    base / "results.tsv",
-                ):
+        # Support both FEFW/ObeliskChamber (shader_cache/spirv.preload.pack + shader_cache/spirv/results.tsv)
+        # and nxrt/XC3 (shader_cache.preload.pack + shader_cache/results.tsv).
+        spirv_pack: Path | None = None
+        spirv_tsv: Path | None = None
+        for base in (title_dir / "shader_cache", title_dir / ".work" / "shader_cache"):
+            cand_spv = base / "spirv.preload.pack"
+            if cand_spv.is_file():
+                spirv_pack = cand_spv
+                for tsv_c in (base / "spirv" / "results.tsv", base / "results.tsv"):
                     if tsv_c.is_file():
-                        results_tsv = tsv_c
+                        spirv_tsv = tsv_c
                         break
                 break
-        if preload_pack is not None:
+        if spirv_pack is not None:
             dirs.append(_assert_writable_remote(f"{data_root}/shader_cache"))
-            plan.append((preload_pack, _assert_writable_remote(f"{data_root}/shader_cache.preload.pack")))
-            if results_tsv is not None:
-                plan.append((results_tsv, _assert_writable_remote(f"{data_root}/shader_cache/results.tsv")))
+            dirs.append(_assert_writable_remote(f"{data_root}/shader_cache/spirv"))
+            plan.append((spirv_pack, _assert_writable_remote(f"{data_root}/shader_cache/spirv.preload.pack")))
+            if spirv_tsv is not None:
+                plan.append((spirv_tsv, _assert_writable_remote(f"{data_root}/shader_cache/spirv/results.tsv")))
         else:
-            resolved_shaders: Path | None = None
-            if shader_cache_dir is not None and Path(shader_cache_dir).is_dir():
-                resolved_shaders = Path(shader_cache_dir)
-            title_shaders = title_dir / "shader-cache"
-            if (resolved_shaders is None or not (resolved_shaders / "shader-cache.pack").is_file()) and (
-                title_shaders / "shader-cache.pack"
-            ).is_file():
-                resolved_shaders = title_shaders
-            if resolved_shaders is not None and resolved_shaders.is_dir():
-                extra_dirs, shader_uploads = _collect_tree_uploads(
-                    resolved_shaders,
-                    f"{data_root}/shader-cache",
-                )
-                dirs.extend(extra_dirs)
-                plan.extend(shader_uploads)
+            preload_pack: Path | None = None
+            results_tsv: Path | None = None
+            shader_cands: list[Path] = []
+            if shader_cache_dir is not None:
+                sc = Path(shader_cache_dir)
+                shader_cands.extend([sc, sc.parent])
+            shader_cands.extend([title_dir, title_dir / ".work", title_dir / "shader_cache"])
+            for base in shader_cands:
+                cand_pack = base if (base.is_file() and base.name.endswith(".preload.pack")) else (base / "shader_cache.preload.pack")
+                if cand_pack.is_file():
+                    preload_pack = cand_pack
+                    for tsv_c in (
+                        cand_pack.parent / "shader_cache" / "results.tsv",
+                        cand_pack.parent / "results.tsv",
+                        base / "results.tsv",
+                    ):
+                        if tsv_c.is_file():
+                            results_tsv = tsv_c
+                            break
+                    break
+            if preload_pack is not None:
+                dirs.append(_assert_writable_remote(f"{data_root}/shader_cache"))
+                plan.append((preload_pack, _assert_writable_remote(f"{data_root}/shader_cache.preload.pack")))
+                if results_tsv is not None:
+                    plan.append((results_tsv, _assert_writable_remote(f"{data_root}/shader_cache/results.tsv")))
+            else:
+                resolved_shaders: Path | None = None
+                if shader_cache_dir is not None and Path(shader_cache_dir).is_dir():
+                    resolved_shaders = Path(shader_cache_dir)
+                title_shaders = title_dir / "shader-cache"
+                if (resolved_shaders is None or not (resolved_shaders / "shader-cache.pack").is_file()) and (
+                    title_shaders / "shader-cache.pack"
+                ).is_file():
+                    resolved_shaders = title_shaders
+                if resolved_shaders is not None and resolved_shaders.is_dir():
+                    extra_dirs, shader_uploads = _collect_tree_uploads(
+                        resolved_shaders,
+                        f"{data_root}/shader-cache",
+                    )
+                    dirs.extend(extra_dirs)
+                    plan.extend(shader_uploads)
 
     if include_game:
         gd = Path(game_dir) if (game_dir is not None and Path(game_dir).is_dir()) else None
@@ -847,6 +879,7 @@ def _build_full_upload_plan(
         else:
             staged_game = title_dir / "game"
             staged_exefs = staged_game / "exefs"
+            staged_nup = staged_game / f"{PORT_SLUG}.nup"
             staged_romfs_bin = staged_game / "romfs" / "romfs.bin"
             if staged_exefs.is_dir():
                 extra_dirs, exefs_uploads = _collect_tree_uploads(
@@ -855,7 +888,11 @@ def _build_full_upload_plan(
                 )
                 dirs.extend(extra_dirs)
                 plan.extend(exefs_uploads)
-            if staged_romfs_bin.is_file():
+            if staged_nup.is_file():
+                plan.append(
+                    (staged_nup, _assert_writable_remote(f"{data_root}/game/{PORT_SLUG}.nup"))
+                )
+            elif staged_romfs_bin.is_file():
                 plan.append(
                     (staged_romfs_bin, _assert_writable_remote(f"{data_root}/game/romfs/romfs.bin"))
                 )

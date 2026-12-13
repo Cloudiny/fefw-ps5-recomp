@@ -145,3 +145,42 @@ def test_deploy_title_update_and_appmeta_safety(tmp_path: Path) -> None:
     assert f"{APPMETA_TITLE_ROOT}/param.json" in res.uploaded
     assert f"/mnt/ext1/homebrew/{TITLE_ID}/sce_sys/pic0.png" in fake.deleted
     assert f"{APPMETA_TITLE_ROOT}/pic0.png" in fake.deleted
+
+
+def test_fefw_loose_file_deploy_plan(tmp_path: Path) -> None:
+    """Verify loose-file FTP deploy stages ObeliskChamber.ini, fefw.nup, exefs, and spirv.preload.pack."""
+    from builder.ftp_deploy import deploy_full_title
+
+    title_dir = tmp_path / TITLE_ID
+    (title_dir / "sce_sys").mkdir(parents=True)
+    (title_dir / "sce_module").mkdir(parents=True)
+    (title_dir / "game" / "exefs").mkdir(parents=True)
+    (title_dir / "shader_cache" / "spirv").mkdir(parents=True)
+    (title_dir / "eboot.bin").write_bytes(b"ELF" + b"\x00" * 64)
+    (title_dir / "sce_module" / "libc.prx").write_bytes(b"PRX")
+    (title_dir / "sce_sys" / "icon0.png").write_bytes(b"PNG")
+    (title_dir / "sce_sys" / "pic0.dds").write_bytes(b"DDS ")
+    (title_dir / "sce_sys" / "pic1.dds").write_bytes(b"DDS ")
+    (title_dir / "sce_sys" / "param.json").write_text("{}", encoding="utf-8")
+    (title_dir / "ObeliskChamber.ini").write_text("[fs]\nromfs = /mnt/ext1/fefw-ps5/game/fefw.nup\n", encoding="utf-8")
+    (title_dir / "game" / "exefs" / "main").write_bytes(b"NSO0")
+    (title_dir / "game" / "fefw.nup").write_bytes(b"NUP1")
+    (title_dir / "shader_cache" / "spirv.preload.pack").write_bytes(b"NXSPACK1")
+    (title_dir / "shader_cache" / "spirv" / "results.tsv").write_text("hash\tok\n", encoding="utf-8")
+
+    res = deploy_full_title(
+        "",
+        2121,
+        title_dir,
+        storage_root="/mnt/ext1",
+        include_shaders=True,
+        include_prompts=False,
+        include_game=True,
+        dry_run=True,
+    )
+    assert f"/mnt/ext1/homebrew/{TITLE_ID}/eboot.bin" in res.uploaded
+    assert "/mnt/ext1/fefw-ps5/ObeliskChamber.ini" in res.uploaded
+    assert "/mnt/ext1/fefw-ps5/game/exefs/main" in res.uploaded
+    assert "/mnt/ext1/fefw-ps5/game/fefw.nup" in res.uploaded
+    assert "/mnt/ext1/fefw-ps5/shader_cache/spirv.preload.pack" in res.uploaded
+    assert "/mnt/ext1/fefw-ps5/shader_cache/spirv/results.tsv" in res.uploaded
