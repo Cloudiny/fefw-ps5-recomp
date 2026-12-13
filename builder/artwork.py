@@ -37,13 +37,13 @@ ARTWORK_SPECS: dict[str, tuple[int, int]] = {
     "pic1.png": (1920, 1080),
 }
 
-# Deep obsidian / gold / emerald template palette (RGBA).
-PALETTE_BG_TOP = (11, 18, 16, 255)      # #0B1210
-PALETTE_BG_BOTTOM = (19, 32, 27, 255)   # #13201B
-PALETTE_GOLD = (245, 183, 0, 255)       # #F5B700
-PALETTE_AMBER = (217, 119, 6, 255)      # #D97706
-PALETTE_EMERALD = (46, 230, 166, 255)   # #2EE6A6
-PALETTE_CREAM = (244, 240, 224, 255)    # #F4F0E0
+# Fire Emblem: Fortune's Weave (Slate-Teal & Antique Gold) palette (RGBA).
+PALETTE_BG_TOP = (10, 21, 27, 255)      # #0A151B (Deep Slate-Teal)
+PALETTE_BG_BOTTOM = (17, 34, 43, 255)   # #11222B (Midnight Teal)
+PALETTE_GOLD = (212, 175, 55, 255)      # #D4AF37 (Antique Gold)
+PALETTE_AMBER = (180, 134, 34, 255)     # #B48622 (Burnished Gold)
+PALETTE_EMERALD = (46, 154, 176, 255)   # #2E9AB0 (Crest Teal)
+PALETTE_CREAM = (242, 236, 220, 255)    # #F2ECDC (Parchment Cream)
 
 
 def _png_chunk(tag: bytes, payload: bytes) -> bytes:
@@ -221,7 +221,7 @@ def _render_with_pillow(width: int, height: int, variant: str) -> bytes:
     import io
 
     buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
+    img.convert("RGB").save(buf, format="PNG", optimize=True)
     return buf.getvalue()
 
 
@@ -389,7 +389,9 @@ def compose_custom_artwork(out_dir: Path, options: ArtworkOptions) -> dict[str, 
             # pic1.png stays clean full-bleed cover background without overlapping text.
 
         buf = io.BytesIO()
-        canvas.save(buf, format="PNG", optimize=True)
+        # PS5 SceShellUI Control Center & Error Dialog require 24-bit RGB PNG (no alpha channel)
+        # for icon0.png; 32-bit RGBA falls back to the generic blue-bars placeholder icon.
+        canvas.convert("RGB").save(buf, format="PNG", optimize=True)
         target = out_path / filename
         target.write_bytes(buf.getvalue())
         written[filename] = target

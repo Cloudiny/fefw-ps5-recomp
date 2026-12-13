@@ -756,6 +756,13 @@ def _build_full_upload_plan(
     if romfs_idx.is_file():
         plan.append((romfs_idx, _assert_writable_remote(f"{data_root}/romfs-index.bin")))
 
+    skip_fs = title_dir / "skip_fs.txt"
+    if not skip_fs.is_file():
+        skip_fs = PROJECT_ROOT / "ps5" / f"{PORT_SLUG}_skip_fs_ps5.txt"
+    if skip_fs.is_file():
+        plan.append((skip_fs, _assert_writable_remote(f"{title_root}/skip_fs.txt")))
+        plan.append((skip_fs, _assert_writable_remote(f"{data_root}/skip_fs.txt")))
+
     aoc_idx = title_dir / "aoc-0" / "aoc-index.bin"
     if aoc_idx.is_file():
         plan.append((aoc_idx, _assert_writable_remote(f"{data_root}/aoc-0/aoc-index.bin")))
@@ -780,62 +787,102 @@ def _build_full_upload_plan(
         plan.extend(prompt_uploads)
 
     if include_shaders:
-        resolved_shaders: Path | None = None
-        if shader_cache_dir is not None and Path(shader_cache_dir).is_dir():
-            resolved_shaders = Path(shader_cache_dir)
-        title_shaders = title_dir / "shader-cache"
-        if (resolved_shaders is None or not (resolved_shaders / "shader-cache.pack").is_file()) and (
-            title_shaders / "shader-cache.pack"
-        ).is_file():
-            resolved_shaders = title_shaders
-        if resolved_shaders is not None and resolved_shaders.is_dir():
-            extra_dirs, shader_uploads = _collect_tree_uploads(
-                resolved_shaders,
-                f"{data_root}/shader-cache",
-            )
-            dirs.extend(extra_dirs)
-            plan.extend(shader_uploads)
+        # Support nxrt Switch 2 shader_cache.preload.pack + shader_cache/results.tsv
+        preload_pack: Path | None = None
+        results_tsv: Path | None = None
+        shader_cands: list[Path] = []
+        if shader_cache_dir is not None:
+            sc = Path(shader_cache_dir)
+            shader_cands.extend([sc, sc.parent])
+        shader_cands.extend([title_dir, title_dir / ".work", title_dir / "shader_cache"])
+        for base in shader_cands:
+            cand_pack = base if (base.is_file() and base.name.endswith(".preload.pack")) else (base / "shader_cache.preload.pack")
+            if cand_pack.is_file():
+                preload_pack = cand_pack
+                for tsv_c in (
+                    cand_pack.parent / "shader_cache" / "results.tsv",
+                    cand_pack.parent / "results.tsv",
+                    base / "results.tsv",
+                ):
+                    if tsv_c.is_file():
+                        results_tsv = tsv_c
+                        break
+                break
+        if preload_pack is not None:
+            dirs.append(_assert_writable_remote(f"{data_root}/shader_cache"))
+            plan.append((preload_pack, _assert_writable_remote(f"{data_root}/shader_cache.preload.pack")))
+            if results_tsv is not None:
+                plan.append((results_tsv, _assert_writable_remote(f"{data_root}/shader_cache/results.tsv")))
+        else:
+            resolved_shaders: Path | None = None
+            if shader_cache_dir is not None and Path(shader_cache_dir).is_dir():
+                resolved_shaders = Path(shader_cache_dir)
+            title_shaders = title_dir / "shader-cache"
+            if (resolved_shaders is None or not (resolved_shaders / "shader-cache.pack").is_file()) and (
+                title_shaders / "shader-cache.pack"
+            ).is_file():
+                resolved_shaders = title_shaders
+            if resolved_shaders is not None and resolved_shaders.is_dir():
+                extra_dirs, shader_uploads = _collect_tree_uploads(
+                    resolved_shaders,
+                    f"{data_root}/shader-cache",
+                )
+                dirs.extend(extra_dirs)
+                plan.extend(shader_uploads)
 
     if include_game:
-        staged_game = title_dir / "game"
-        staged_exefs = staged_game / "exefs"
-        staged_romfs_bin = staged_game / "romfs" / "romfs.bin"
-        if staged_exefs.is_dir():
-            extra_dirs, exefs_uploads = _collect_tree_uploads(
-                staged_exefs,
-                f"{data_root}/game/exefs",
-            )
-            dirs.extend(extra_dirs)
-            plan.extend(exefs_uploads)
-        if staged_romfs_bin.is_file():
-            plan.append(
-                (staged_romfs_bin, _assert_writable_remote(f"{data_root}/game/romfs/romfs.bin"))
-            )
-        elif game_dir is not None and Path(game_dir).is_dir():
-            gd = Path(game_dir)
-            exefs_sub = _find_latest_update_subdir(gd, "exefs")
-            if not staged_exefs.is_dir() and exefs_sub is not None:
+        gd = Path(game_dir) if (game_dir is not None and Path(game_dir).is_dir()) else None
+        has_s2_layout = gd is not None and (gd / "program" / "1" / "exefs").is_dir()
+        if has_s2_layout and gd is not None:
+            # Switch 2 Upgrade Pack layout: program/1/{exefs,romfs} + dlc/
+            for sub_rel in ("program/1/exefs", "program/1/romfs", "dlc"):
+                src_sub = gd / sub_rel
+                if src_sub.is_dir():
+                    extra_dirs, sub_uploads = _collect_tree_uploads(
+                        src_sub,
+                        f"{data_root}/game/{sub_rel}",
+                    )
+                    dirs.extend(extra_dirs)
+                    plan.extend(sub_uploads)
+        else:
+            staged_game = title_dir / "game"
+            staged_exefs = staged_game / "exefs"
+            staged_romfs_bin = staged_game / "romfs" / "romfs.bin"
+            if staged_exefs.is_dir():
                 extra_dirs, exefs_uploads = _collect_tree_uploads(
-                    exefs_sub,
+                    staged_exefs,
                     f"{data_root}/game/exefs",
                 )
                 dirs.extend(extra_dirs)
                 plan.extend(exefs_uploads)
-            romfs_sub = _find_latest_update_subdir(gd, "romfs") or (gd / "romfs")
-            if (romfs_sub / "romfs.bin").is_file():
+            if staged_romfs_bin.is_file():
                 plan.append(
-                    (
-                        romfs_sub / "romfs.bin",
-                        _assert_writable_remote(f"{data_root}/game/romfs/romfs.bin"),
+                    (staged_romfs_bin, _assert_writable_remote(f"{data_root}/game/romfs/romfs.bin"))
+                )
+            elif gd is not None:
+                exefs_sub = _find_latest_update_subdir(gd, "exefs")
+                if not staged_exefs.is_dir() and exefs_sub is not None:
+                    extra_dirs, exefs_uploads = _collect_tree_uploads(
+                        exefs_sub,
+                        f"{data_root}/game/exefs",
                     )
-                )
-            elif romfs_sub.is_dir():
-                extra_dirs, romfs_uploads = _collect_tree_uploads(
-                    romfs_sub,
-                    f"{data_root}/game/romfs",
-                )
-                dirs.extend(extra_dirs)
-                plan.extend(romfs_uploads)
+                    dirs.extend(extra_dirs)
+                    plan.extend(exefs_uploads)
+                romfs_sub = _find_latest_update_subdir(gd, "romfs") or (gd / "romfs")
+                if (romfs_sub / "romfs.bin").is_file():
+                    plan.append(
+                        (
+                            romfs_sub / "romfs.bin",
+                            _assert_writable_remote(f"{data_root}/game/romfs/romfs.bin"),
+                        )
+                    )
+                elif romfs_sub.is_dir():
+                    extra_dirs, romfs_uploads = _collect_tree_uploads(
+                        romfs_sub,
+                        f"{data_root}/game/romfs",
+                    )
+                    dirs.extend(extra_dirs)
+                    plan.extend(romfs_uploads)
 
     # param.json MUST be uploaded strictly LAST so shadowmount activates a complete bundle.
     plan.append((param_json, _assert_writable_remote(f"{title_root}/sce_sys/param.json")))
@@ -920,6 +967,24 @@ def deploy_full_title(
                     deployer.delete_quiet(f"{title_root}/sce_sys/{stale_png}")
 
             for local_path, remote_path in plan:
+                if remote_path == f"{title_root}/sce_sys/param.json":
+                    # Mirror sce_sys artwork to /user/appmeta/<TITLE_ID>/ right before param.json
+                    # so SceShellUI updates immediately while param.json stays strictly LAST.
+                    sce_sys_local = resolved_title / "sce_sys"
+                    if sce_sys_local.is_dir():
+                        try:
+                            deployer.mkdir_p(APPMETA_TITLE_ROOT)
+                            if has_dds_covers:
+                                for stale_png in ("pic0.png", "pic1.png"):
+                                    deployer.delete_quiet(f"{APPMETA_TITLE_ROOT}/{stale_png}")
+                            for fn in ("icon0.png", "pic0.dds", "pic1.dds"):
+                                fp = sce_sys_local / fn
+                                if fp.is_file():
+                                    ap_dst = _assert_writable_remote(f"{APPMETA_TITLE_ROOT}/{fn}")
+                                    _log(f"appmeta ({fp.stat().st_size:,} B): {ap_dst}")
+                                    uploaded.append(deployer.upload_file(fp, ap_dst, blocksize=1024 * 1024))
+                        except Exception:  # noqa: BLE001
+                            pass
                 local_size = local_path.stat().st_size
                 if remote_path in STAGED_UPLOAD_PATHS:
                     _log(f"upload atomic ({local_size:,} B): {remote_path}")

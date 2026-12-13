@@ -214,7 +214,9 @@ def stage_appdir(
     share_root.mkdir(parents=True, exist_ok=True)
 
     for dir_name in ("builder", "scripts", "ps5"):
-        _copy_clean_tree(PROJECT_ROOT / dir_name, share_root / dir_name)
+        src_dir = PROJECT_ROOT / dir_name
+        if src_dir.is_dir():
+            _copy_clean_tree(src_dir, share_root / dir_name)
 
     ufs2_src = PROJECT_ROOT / "tools" / "ufs2tool"
     if ufs2_src.is_dir():
@@ -224,23 +226,44 @@ def stage_appdir(
     if nxshader_src.is_dir():
         _copy_clean_tree(nxshader_src, share_root / "tools" / "nxshader")
 
-    upstream_src = PROJECT_ROOT / "third_party" / "upstream"
-    if upstream_src.is_dir():
-        (share_root / "third_party").mkdir(parents=True, exist_ok=True)
-        _copy_clean_tree(upstream_src, share_root / "third_party" / "upstream")
+    shaders_src = PROJECT_ROOT / "tools" / "shaders"
+    if shaders_src.is_dir():
+        _copy_clean_tree(shaders_src, share_root / "tools" / "shaders")
 
-    for doc_name in ("port_config.json", "LICENSE", "LICENSE-MIT", "NOTICE", "CREDITS.md", "README.md", "requirements.txt"):
+    for tp_name in ("upstream", "nxrt", "nxrecomp", "tiling", "textures", "imgui", "vma", "volk", "zstd", "vulkan-headers"):
+        tp_src = PROJECT_ROOT / "third_party" / tp_name
+        if tp_src.is_dir():
+            (share_root / "third_party").mkdir(parents=True, exist_ok=True)
+            _copy_clean_tree(tp_src, share_root / "third_party" / tp_name)
+
+    for doc_name in ("port_config.json", "LICENSE", "LICENSE-MIT", "NOTICE", "THIRD_PARTY_NOTICES.md", "CREDITS.md", "README.md", "requirements.txt"):
         src_doc = PROJECT_ROOT / doc_name
         if src_doc.is_file():
             shutil.copy2(src_doc, share_root / doc_name)
 
+    # Golden Rule §18.7: bundle PEP 784 compression.zstd streaming shim for Python 3.11-3.13 hosts
+    zstd_shim = PROJECT_ROOT / "builder" / "compat_compression_zstd.py"
+    if zstd_shim.is_file():
+        comp_pkg = share_root / "_pydeps" / "compression"
+        comp_pkg.mkdir(parents=True, exist_ok=True)
+        (comp_pkg / "__init__.py").write_text("", encoding="utf-8")
+        shutil.copy2(zstd_shim, comp_pkg / "zstd.py")
+
     # Bundle Python-version-independent pure-Python/ctypes lifter deps (e.g. capstone) so
     # AppRun (which invokes host /usr/bin/python3, not .venv) works on any Linux distro.
+    cap_src: Path | None = None
     cap_spec = importlib.util.find_spec("capstone")
     if cap_spec and cap_spec.submodule_search_locations:
-        cap_src = Path(next(iter(cap_spec.submodule_search_locations)))
-        if cap_src.is_dir():
-            _copy_clean_tree(cap_src, share_root / "_pydeps" / "capstone")
+        cand = Path(next(iter(cap_spec.submodule_search_locations)))
+        if cand.is_dir():
+            cap_src = cand
+    if cap_src is None:
+        for cand in sorted((PROJECT_ROOT / ".venv" / "lib").glob("python*/site-packages/capstone")):
+            if cand.is_dir():
+                cap_src = cand
+                break
+    if cap_src is not None:
+        _copy_clean_tree(cap_src, share_root / "_pydeps" / "capstone")
     (share_root / "docs").mkdir(parents=True, exist_ok=True)
     shutil.copy2(PROJECT_ROOT / "docs" / "ps5_vk_caps.json", share_root / "docs" / "ps5_vk_caps.json")
     variants_tsv = PROJECT_ROOT / "docs" / f"{PORT_SLUG}_shader_variants.tsv"
@@ -309,8 +332,11 @@ def build_appimage(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env.setdefault("ARCH", "x86_64")
-    subprocess.run([str(tool), "--no-appstream", str(appdir), str(out_path)], env=env, check=True)
-    out_path.chmod(0o755)
+    tmp_out = out_path.with_name(out_path.name + ".tmp")
+    tmp_out.unlink(missing_ok=True)
+    subprocess.run([str(tool), "--no-appstream", str(appdir), str(tmp_out)], env=env, check=True)
+    tmp_out.chmod(0o755)
+    tmp_out.replace(out_path)
     sha_hex = _file_sha256(out_path)
     Path(f"{out_path}.sha256").write_text(f"{sha_hex}  {out_path.name}\n", encoding="utf-8")
     return out_path

@@ -50,7 +50,7 @@ def _link_or_copy(src: Path, dst: Path) -> None:
     try:
         os.link(src, dst)
     except OSError:
-        shutil.copy2(src, dst)
+        shutil.copyfile(src, dst)
 
 
 def _link_or_copy_tree(src_dir: Path, dst_dir: Path) -> int:
@@ -120,8 +120,9 @@ def build_ffpkg(
         if not req.is_file():
             raise FileNotFoundError(f"Missing required PS5 title artifact for .ffpkg: {req}")
 
-    if not (game_dir / "exefs").is_dir():
-        raise FileNotFoundError(f"Game directory must contain exefs/: {game_dir}")
+    has_s2_layout = (game_dir / "program" / "1" / "exefs").is_dir()
+    if not has_s2_layout and not (game_dir / "exefs").is_dir():
+        raise FileNotFoundError(f"Game directory must contain exefs/ or program/1/exefs/: {game_dir}")
 
     with tempfile.TemporaryDirectory(dir=out_path.parent, prefix=".ffpkg-") as work:
         stage_dir = Path(work) / "app0"
@@ -145,27 +146,47 @@ def build_ffpkg(
             ]
             (stage_dir / INI_NAME).write_text("\n".join(ini_lines) + "\n", encoding="utf-8")
 
-        n_ex = _link_or_copy_tree(game_dir / "exefs", stage_dir / "game" / "exefs")
+        for skip_cand in (
+            title_dir / "skip_fs.txt",
+            PROJECT_ROOT / "ps5" / f"{PORT_SLUG}_skip_fs_ps5.txt",
+        ):
+            if skip_cand.is_file():
+                _link_or_copy(skip_cand, stage_dir / "skip_fs.txt")
+                log(f"[ffpkg] Bundled PS5 RADV skip_fs.txt ({skip_cand.name})")
+                break
 
-        resolved_romfs_bin = (
-            Path(romfs_bin)
-            if romfs_bin is not None
-            else (
-                (title_dir / "game" / "romfs" / "romfs.bin")
-                if (title_dir / "game" / "romfs" / "romfs.bin").is_file()
-                else (game_dir / "romfs" / "romfs.bin")
-            )
-        )
-        if resolved_romfs_bin.is_file():
-            if resolved_romfs_bin.stat().st_size == 0:
-                raise ValueError(f"Empty RomFS image: {resolved_romfs_bin}")
-            _link_or_copy(resolved_romfs_bin, stage_dir / "game" / "romfs" / "romfs.bin")
-            romfs_desc = f"packed romfs.bin ({resolved_romfs_bin.stat().st_size / (1024**3):.2f} GiB)"
-        elif (game_dir / "romfs").is_dir():
-            n_rm = _link_or_copy_tree(game_dir / "romfs", stage_dir / "game" / "romfs")
-            romfs_desc = f"loose romfs ({n_rm} files)"
+        if has_s2_layout:
+            n_ex = _link_or_copy_tree(game_dir / "program" / "1" / "exefs", stage_dir / "game" / "program" / "1" / "exefs")
+            if (game_dir / "program" / "1" / "romfs").is_dir():
+                n_rm = _link_or_copy_tree(game_dir / "program" / "1" / "romfs", stage_dir / "game" / "program" / "1" / "romfs")
+                romfs_desc = f"Switch 2 program/1/romfs ({n_rm} files)"
+            else:
+                raise FileNotFoundError(f"Missing program/1/romfs/ under {game_dir}")
+            if (game_dir / "dlc").is_dir():
+                n_dlc = _link_or_copy_tree(game_dir / "dlc", stage_dir / "game" / "dlc")
+                romfs_desc += f" + dlc ({n_dlc} files)"
         else:
-            raise FileNotFoundError(f"Missing romfs.bin or romfs/ under {game_dir}")
+            n_ex = _link_or_copy_tree(game_dir / "exefs", stage_dir / "game" / "exefs")
+
+            resolved_romfs_bin = (
+                Path(romfs_bin)
+                if romfs_bin is not None
+                else (
+                    (title_dir / "game" / "romfs" / "romfs.bin")
+                    if (title_dir / "game" / "romfs" / "romfs.bin").is_file()
+                    else (game_dir / "romfs" / "romfs.bin")
+                )
+            )
+            if resolved_romfs_bin.is_file():
+                if resolved_romfs_bin.stat().st_size == 0:
+                    raise ValueError(f"Empty RomFS image: {resolved_romfs_bin}")
+                _link_or_copy(resolved_romfs_bin, stage_dir / "game" / "romfs" / "romfs.bin")
+                romfs_desc = f"packed romfs.bin ({resolved_romfs_bin.stat().st_size / (1024**3):.2f} GiB)"
+            elif (game_dir / "romfs").is_dir():
+                n_rm = _link_or_copy_tree(game_dir / "romfs", stage_dir / "game" / "romfs")
+                romfs_desc = f"loose romfs ({n_rm} files)"
+            else:
+                raise FileNotFoundError(f"Missing romfs.bin or romfs/ under {game_dir}")
 
         for idx_cand in (
             Path(romfs_index) if romfs_index is not None else None,
@@ -177,14 +198,49 @@ def build_ffpkg(
                 _link_or_copy(idx_cand, stage_dir / "romfs-index.bin")
                 break
 
+        if shader_cache_dir is None and (title_dir / "shader_cache.preload.pack").is_file():
+            shader_cache_dir = title_dir
         if shader_cache_dir is not None:
             sc = Path(shader_cache_dir)
-            pack = sc if sc.is_file() else (sc / "shader-cache.pack")
-            if not pack.is_file():
-                pack = title_dir / "shader-cache" / "shader-cache.pack"
-            if pack.is_file():
-                _link_or_copy(pack, stage_dir / "shader-cache" / "shader-cache.pack")
-                log(f"[ffpkg] Bundled offline shader pack: {pack.name} ({pack.stat().st_size / (1024**2):.1f} MiB)")
+            preload_pack = sc if (sc.is_file() and sc.name.endswith(".preload.pack")) else (sc / "shader_cache.preload.pack")
+            if not preload_pack.is_file():
+                preload_pack = sc.parent / "shader_cache.preload.pack"
+            if preload_pack.is_file():
+                sc_dst = stage_dir / "shader_cache"
+                sc_dst.mkdir(parents=True, exist_ok=True)
+                _link_or_copy(preload_pack, stage_dir / "shader_cache.preload.pack")
+                # nxrt ShaderCache::open() requires shader_cache/results.tsv alongside shader_cache.preload.pack!
+                tsv_cands = [
+                    sc / "results.tsv" if sc.is_dir() else sc.parent / "shader_cache" / "results.tsv",
+                    preload_pack.parent / "shader_cache" / "results.tsv",
+                    preload_pack.parent / "results.tsv",
+                    title_dir / "shader_cache" / "results.tsv",
+                ]
+                tsv_found = None
+                for cand in tsv_cands:
+                    if cand.is_file():
+                        _link_or_copy(cand, sc_dst / "results.tsv")
+                        tsv_found = cand
+                        break
+                if tsv_found is None:
+                    raise FileNotFoundError(
+                        f"Missing shader_cache/results.tsv required by nxrt alongside {preload_pack}"
+                    )
+                for extra_name in ("preload_order.txt", "programs.bin"):
+                    extra_src = tsv_found.parent / extra_name
+                    if extra_src.is_file():
+                        _link_or_copy(extra_src, sc_dst / extra_name)
+                log(
+                    f"[ffpkg] Bundled nxrt offline shader preload pack: {preload_pack.name} "
+                    f"({preload_pack.stat().st_size / (1024**2):.1f} MiB) + results.tsv"
+                )
+            else:
+                pack = sc if sc.is_file() else (sc / "shader-cache.pack")
+                if not pack.is_file():
+                    pack = title_dir / "shader-cache" / "shader-cache.pack"
+                if pack.is_file():
+                    _link_or_copy(pack, stage_dir / "shader-cache" / "shader-cache.pack")
+                    log(f"[ffpkg] Bundled offline shader pack: {pack.name} ({pack.stat().st_size / (1024**2):.1f} MiB)")
 
         mods_src = title_dir / "mods"
         if (mods_src / "manifest.tsv").is_file():

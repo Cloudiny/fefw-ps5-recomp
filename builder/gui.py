@@ -33,6 +33,11 @@ from builder import (
 )
 from builder.artwork import ArtworkOptions
 from builder.artwork_task import generate_artwork
+from builder.bug_report import (
+    create_bug_report_bundle,
+    open_folder_in_file_manager,
+    open_url_in_browser,
+)
 from builder.cli import (
     collect_readiness,
     default_cli_prompts_dir,
@@ -59,6 +64,11 @@ from builder.ftp_deploy import (
     upload_mod_folder,
 )
 from builder.game_source import resolve_game_source
+from builder.save_manager import (
+    export_saves_from_ps5,
+    import_saves_to_ps5,
+    list_remote_save_profiles,
+)
 from builder.gamebanana import (
     DEFAULT_GAMEBANANA_GAME_ID,
     GameBananaCategory,
@@ -87,37 +97,37 @@ ASSETS_DIR = PROJECT_ROOT / "builder" / "assets"
 # Default Obsidian / Emerald / Gold template palette (customize per game to match its in-game PS5 HUD)
 THEME_QSS = """
 QMainWindow, QDialog, QWidget#MainSurface {
-    background-color: #0b1110;
-    color: #f3ede0;
+    background-color: #0d111d;
+    color: #f2ecdc;
     font-family: "Noto Sans", "Inter", "Segoe UI", "DejaVu Sans", sans-serif;
     font-size: 13px;
 }
 QWidget#Sidebar {
-    background-color: #080d0c;
-    border-right: 1px solid #233d35;
+    background-color: #09141a;
+    border-right: 1px solid #244856;
 }
 QFrame#BrandHeader { background: transparent; }
 QLabel#BrandTitle {
-    color: #f6de92;
+    color: #f2d675;
     font-family: "Cinzel", "Georgia", "DejaVu Serif", serif;
     font-size: 17px;
     font-weight: 800;
     letter-spacing: 1.1px;
 }
 QLabel#BrandSub {
-    color: #3cd6a0;
+    color: #2e9ab0;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.7px;
 }
 QFrame#LangPill {
-    background-color: #111a18;
-    border: 1px solid #2b473e;
+    background-color: #10222b;
+    border: 1px solid #2b5566;
     border-radius: 8px;
 }
 QPushButton#LangBtn {
     background: transparent;
-    color: #9cb0a7;
+    color: #9ec0cc;
     border: none;
     border-radius: 6px;
     padding: 6px 10px;
@@ -125,102 +135,102 @@ QPushButton#LangBtn {
     font-size: 12px;
 }
 QPushButton#LangBtn[active="true"] {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1c7859, stop:1 #3cd6a0);
-    color: #080d0c;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1e6e7a, stop:1 #2e9ab0);
+    color: #09141a;
 }
 QPushButton#SubTab {
-    background-color: #111a18;
-    color: #9cb0a7;
-    border: 1px solid #2b473e;
+    background-color: #10222b;
+    color: #9ec0cc;
+    border: 1px solid #2b5566;
     border-radius: 8px;
     padding: 6px 14px;
     font-weight: 700;
     font-size: 12px;
 }
 QPushButton#SubTab:hover {
-    border-color: #3cd6a0;
-    color: #f3ede0;
+    border-color: #2e9ab0;
+    color: #f2ecdc;
 }
 QPushButton#SubTab[active="true"] {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1c5643, stop:1 #123328);
-    border: 1px solid #e2be62;
-    color: #f6de92;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #164d57, stop:1 #0d2b33);
+    border: 1px solid #d4af37;
+    color: #f2d675;
 }
 QPushButton#CatTab {
-    background-color: #111a18;
-    color: #9cb0a7;
-    border: 1px solid #2b473e;
+    background-color: #10222b;
+    color: #9ec0cc;
+    border: 1px solid #2b5566;
     border-radius: 7px;
     padding: 4px 10px;
     font-weight: 700;
     font-size: 11.5px;
 }
 QPushButton#CatTab:hover {
-    border-color: #3cd6a0;
-    color: #f3ede0;
+    border-color: #2e9ab0;
+    color: #f2ecdc;
 }
 QPushButton#CatTab[active="true"] {
-    background-color: #1c5643;
-    border: 1px solid #e2be62;
-    color: #f6de92;
+    background-color: #164d57;
+    border: 1px solid #d4af37;
+    color: #f2d675;
 }
 QFrame#StatusCard {
-    background-color: #111a18;
-    border: 1px solid #2b473e;
+    background-color: #10222b;
+    border: 1px solid #2b5566;
     border-radius: 10px;
 }
 QLabel#Eyebrow {
-    color: #e2be62;
+    color: #d4af37;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 1.1px;
     text-transform: uppercase;
 }
 QLabel#PageTitle {
-    color: #f6de92;
+    color: #f2d675;
     font-family: "Cinzel", "Georgia", "DejaVu Serif", serif;
     font-size: 22px;
     font-weight: 800;
 }
 QLabel#PageDesc {
-    color: #9cb0a7;
+    color: #9ec0cc;
     font-size: 12px;
 }
 QFrame#Card {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #13211e, stop:1 #0f1816);
-    border: 1px solid #2b473e;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #182136, stop:1 #121829);
+    border: 1px solid #2b5566;
     border-radius: 12px;
 }
 QFrame#ModalFrame {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #142822, stop:1 #0b1110);
-    border: 2px solid #e2be62;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1a253d, stop:1 #0d111d);
+    border: 2px solid #d4af37;
     border-radius: 14px;
 }
 QLabel#CardTitle {
-    color: #f6de92;
+    color: #f2d675;
     font-size: 15px;
     font-weight: 700;
 }
 QLabel#CardHint {
-    color: #9cb0a7;
+    color: #9ec0cc;
     font-size: 12px;
 }
 QLabel#FieldLabel {
-    color: #dbe6df;
+    color: #e2e8f5;
     font-size: 12px;
     font-weight: 600;
 }
 QLineEdit, QComboBox, QSpinBox {
-    background-color: #080d0c;
-    color: #f3ede0;
-    border: 1px solid #2e4c42;
+    background-color: #09141a;
+    color: #f2ecdc;
+    border: 1px solid #384e78;
     border-radius: 8px;
     padding: 7px 10px;
-    selection-background-color: #249872;
+    selection-background-color: #c42b42;
     selection-color: #ffffff;
 }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
-    border: 1px solid #e2be62;
+    border: 1px solid #d4af37;
 }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox::down-arrow {
@@ -229,14 +239,14 @@ QComboBox::down-arrow {
     height: 14px;
 }
 QComboBox QAbstractItemView {
-    background-color: #111a18;
-    color: #f3ede0;
-    border: 1px solid #e2be62;
-    selection-background-color: #1c5643;
-    selection-color: #f6de92;
+    background-color: #10222b;
+    color: #f2ecdc;
+    border: 1px solid #d4af37;
+    selection-background-color: #164d57;
+    selection-color: #f2d675;
 }
 QCheckBox {
-    color: #dbe6df;
+    color: #e2e8f5;
     spacing: 8px;
     font-weight: 500;
 }
@@ -244,48 +254,48 @@ QCheckBox::indicator {
     width: 17px;
     height: 17px;
     border-radius: 4px;
-    border: 1px solid #3c695a;
-    background-color: #080d0c;
+    border: 1px solid #4c699e;
+    background-color: #09141a;
 }
 QCheckBox::indicator:checked {
-    background-color: #249872;
-    border: 1px solid #f6de92;
+    background-color: #c42b42;
+    border: 1px solid #f2d675;
     image: url(porticons:check.png);
 }
 QPushButton {
-    background-color: #162622;
-    color: #f3ede0;
-    border: 1px solid #35594d;
+    background-color: #1c2740;
+    color: #f2ecdc;
+    border: 1px solid #415a8a;
     border-radius: 8px;
     padding: 8px 14px;
     font-weight: 700;
 }
 QPushButton:hover {
-    background-color: #1e3a31;
-    border-color: #e2be62;
-    color: #f6de92;
+    background-color: #2a395c;
+    border-color: #d4af37;
+    color: #f2d675;
 }
 QPushButton:disabled {
-    color: #5f756c;
-    background-color: #0f1715;
-    border-color: #1e2e29;
+    color: #687999;
+    background-color: #111726;
+    border-color: #253252;
 }
 QPushButton#PrimaryBtn {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #269c75, stop:0.55 #1c7859, stop:1 #145942);
-    border: 1px solid #e2be62;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #d43149, stop:0.55 #1e6e7a, stop:1 #6e1b28);
+    border: 1px solid #d4af37;
     color: #ffffff;
     font-weight: 800;
     padding: 9px 18px;
 }
 QPushButton#PrimaryBtn:hover {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #32b88b, stop:0.55 #249872, stop:1 #197053);
-    border: 1px solid #f6de92;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2e9ab0, stop:0.55 #c42b42, stop:1 #8c2233);
+    border: 1px solid #f2d675;
 }
 QProgressBar#BuildProgress {
-    background-color: #080d0c;
-    border: 1px solid #2b473e;
+    background-color: #09141a;
+    border: 1px solid #2b5566;
     border-radius: 8px;
-    color: #f6de92;
+    color: #f2d675;
     text-align: center;
     font-weight: 700;
     font-size: 11.5px;
@@ -293,54 +303,54 @@ QProgressBar#BuildProgress {
     max-height: 22px;
 }
 QProgressBar#BuildProgress::chunk {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1c7859, stop:0.6 #3cd6a0, stop:1 #e2be62);
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1e6e7a, stop:0.6 #2e9ab0, stop:1 #d4af37);
     border-radius: 7px;
 }
 QPlainTextEdit#LogBox {
-    background-color: #060a09;
-    color: #d6e4dd;
-    border: 1px solid #233d35;
+    background-color: #07090f;
+    color: #d8e1f0;
+    border: 1px solid #244856;
     border-radius: 10px;
     font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
     font-size: 11.5px;
     padding: 8px;
 }
 QPlainTextEdit#TreeBox {
-    background-color: #060a09;
-    color: #f3ede0;
-    border: 1px solid #2b473e;
+    background-color: #07090f;
+    color: #f2ecdc;
+    border: 1px solid #2b5566;
     border-radius: 10px;
     font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
     font-size: 11.5px;
     padding: 10px;
 }
 QFrame#ModCard {
-    background-color: #111a18;
-    border: 1px solid #2b473e;
+    background-color: #10222b;
+    border: 1px solid #2b5566;
     border-radius: 10px;
 }
 QFrame#ModCard[selected="true"] {
-    background-color: #162923;
-    border: 2px solid #e2be62;
+    background-color: #1f2b47;
+    border: 2px solid #d4af37;
 }
 QListWidget#ModList {
-    background-color: #080d0c;
-    color: #f3ede0;
-    border: 1px solid #2b473e;
+    background-color: #09141a;
+    color: #f2ecdc;
+    border: 1px solid #2b5566;
     border-radius: 8px;
     padding: 4px;
 }
 QPushButton#GithubLink {
     background: transparent;
     border: none;
-    color: #7da393;
+    color: #8599bd;
     font-size: 10.5px;
     font-weight: 600;
     padding: 4px 2px;
     text-align: center;
 }
 QPushButton#GithubLink:hover {
-    color: #f6de92;
+    color: #f2d675;
     text-decoration: underline;
 }
 QScrollArea, QWidget#qt_scrollarea_viewport, QWidget#ModsGridHost, QWidget#ScrollPage {
@@ -348,18 +358,18 @@ QScrollArea, QWidget#qt_scrollarea_viewport, QWidget#ModsGridHost, QWidget#Scrol
     background: transparent;
 }
 QScrollBar:vertical {
-    background: #0b1110;
+    background: #0d111d;
     width: 8px;
     border-radius: 4px;
     margin: 2px;
 }
 QScrollBar::handle:vertical {
-    background: #2b473e;
+    background: #2b5566;
     border-radius: 4px;
     min-height: 28px;
 }
 QScrollBar::handle:vertical:hover {
-    background: #3cd6a0;
+    background: #2e9ab0;
 }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0px;
@@ -379,7 +389,7 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "nav_2_sub": "Folder tree & cover / logo art",
         "nav_3_title": "3. Mods (RomFS)",
         "nav_3_sub": "GameBanana & RomFS mods",
-        "nav_4_title": "4. Deploy to PS5",
+        "nav_4_title": "4. Deploy to PS5" if DEFAULT_GAMEBANANA_GAME_ID > 0 else "3. Deploy to PS5",
         "nav_4_sub": "Storage picker & save-safe FTP",
         "status_ready": "Ready to build",
         "github_footer": f"GitHub · {GITHUB_REPO}" if GITHUB_REPO else "",
@@ -487,6 +497,26 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "chk_upd_art": f"Update Cover/Art (icon0.png, 4K pic0/pic1.dds, param.json + appmeta/{TITLE_ID})",
         "chk_upd_ini": f"Update {INI_NAME}",
         "btn_push_update": "Send Update Only to PS5",
+        "card_saves_title": "Save Game Manager (Import / Export · Per-User PS5)",
+        "card_saves_hint": f"Export or import Switch/PC-compatible saves under /data/{DATA_SLUG}/saves/user_<uid>/. Always close the game on PS5 before importing (an automatic local .zip backup is created first).",
+        "btn_refresh_saves": "Scan Profiles",
+        "btn_export_save": "Export Save (.zip)",
+        "btn_import_save_zip": "Import Save (.zip)",
+        "btn_import_save_dir": "Import Save Folder (JKSV / Ryujinx)",
+        "saves_confirm_import": "Close the game on your PS5 before importing saves to prevent corruption.\nAn automatic local backup .zip of your current PS5 save will be created first.\n\nContinue?",
+        "card_bug_title": "Report Issue & Extract PS5 Logs (GitHub)",
+        "card_bug_hint": "Pulls PS5 runtime logs via FTP (100% read-only, saves excluded), sanitizes local IP/usernames, bundles a diagnostic .zip + optional screenshots, and opens a pre-filled GitHub Issue.",
+        "lbl_bug_title": "Issue Title",
+        "ph_bug_title": "e.g. Black screen after intro cutscene in Chapter 1",
+        "lbl_bug_desc": "Description / Steps to Reproduce",
+        "ph_bug_desc": "Describe what happened, what resolution/mode (.ffpkg or loose) you used, and how to reproduce it...",
+        "btn_bug_add_imgs": "Attach Screenshots...",
+        "btn_bug_clear_imgs": "Clear",
+        "lbl_bug_no_imgs": "No screenshots attached (optional)",
+        "lbl_bug_imgs_count": "{n} screenshot(s) attached",
+        "btn_bug_zip_only": "Extract Logs (.zip)",
+        "btn_bug_open_gh": "Extract Logs & Open GitHub Issue",
+        "bug_done_msg": "Diagnostic bundle created:\n{zip_path}\n\nPS5 logs collected: {logs} · Screenshots: {imgs}\n\nDrag & drop the .zip (and screenshots) into the GitHub Issue box to attach them.",
         # Bottom bar
         "btn_verify": "Verify Kit",
         "btn_ftp_only": "FTP Upload Only",
@@ -509,7 +539,7 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "nav_2_sub": "Estructura y portada / logo",
         "nav_3_title": "3. Mods (RomFS)",
         "nav_3_sub": "GameBanana y mods RomFS",
-        "nav_4_title": "4. Deploy a PS5",
+        "nav_4_title": "4. Deploy a PS5" if DEFAULT_GAMEBANANA_GAME_ID > 0 else "3. Deploy a PS5",
         "nav_4_sub": "Selector de disco y FTP seguro",
         "status_ready": "Listo para compilar",
         "github_footer": f"GitHub · {GITHUB_REPO}" if GITHUB_REPO else "",
@@ -617,6 +647,26 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "chk_upd_art": f"Actualizar Portada/Arte (icon0.png, 4K pic0/pic1.dds, param.json + appmeta/{TITLE_ID})",
         "chk_upd_ini": f"Actualizar {INI_NAME}",
         "btn_push_update": "Enviar Solo Actualización al PS5",
+        "card_saves_title": "Gestor de Partidas / Save Games (Importar / Exportar por Usuario)",
+        "card_saves_hint": f"Exporta o importa partidas compatibles con Switch/PC en /data/{DATA_SLUG}/saves/user_<uid>/. Cierra siempre el juego en tu PS5 antes de importar (se crea un respaldo local .zip automático antes de sobrescribir).",
+        "btn_refresh_saves": "Detectar Perfiles",
+        "btn_export_save": "Exportar Save (.zip)",
+        "btn_import_save_zip": "Importar Save (.zip)",
+        "btn_import_save_dir": "Importar Carpeta (JKSV / Ryujinx)",
+        "saves_confirm_import": "Cierra el juego en tu PS5 antes de importar partidas para evitar corrupción.\nSe creará un respaldo local .zip automático de tu partida actual antes de sobrescribir.\n\n¿Continuar?",
+        "card_bug_title": "Reportar Problema y Extraer Logs de PS5 (GitHub)",
+        "card_bug_hint": "Extrae los logs de tu PS5 por FTP (100% solo lectura, sin partidas), limpia tu IP local y usuario, genera un .zip de diagnóstico + capturas opcionales y abre un GitHub Issue pre-llenado.",
+        "lbl_bug_title": "Título del Problema",
+        "ph_bug_title": "ej. Pantalla negra después de la cinemática del Capítulo 1",
+        "lbl_bug_desc": "Descripción / Pasos para Reproducir",
+        "ph_bug_desc": "Describe qué ocurrió, qué resolución/modo (.ffpkg o archivos sueltos) usaste y cómo reproducirlo...",
+        "btn_bug_add_imgs": "Adjuntar Capturas...",
+        "btn_bug_clear_imgs": "Limpiar",
+        "lbl_bug_no_imgs": "Sin capturas adjuntas (opcional)",
+        "lbl_bug_imgs_count": "{n} captura(s) adjunta(s)",
+        "btn_bug_zip_only": "Solo Extraer Logs (.zip)",
+        "btn_bug_open_gh": "Extraer Logs y Abrir Issue en GitHub",
+        "bug_done_msg": "Paquete de diagnóstico creado:\n{zip_path}\n\nLogs de PS5 extraídos: {logs} · Capturas: {imgs}\n\nArrastra el .zip (y las capturas) a la caja del Issue en GitHub para adjuntarlos.",
         # Bottom bar
         "btn_verify": "Verificar Kit",
         "btn_ftp_only": "Solo Subir FTP",
@@ -731,15 +781,15 @@ def _build_qt_classes() -> Any:
             del event
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setPen(QPen(QColor("#e2be62"), 2.0))
-            painter.setBrush(QColor("#111a18"))
+            painter.setPen(QPen(QColor("#d4af37"), 2.0))
+            painter.setBrush(QColor("#10222b"))
             painter.drawEllipse(QRectF(4, 4, 38, 38))
             painter.setPen(QPen(QColor("#9e8444"), 1.2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(QRectF(9, 9, 28, 28))
             grad = QLinearGradient(QPointF(15, 11), QPointF(31, 35))
-            grad.setColorAt(0.0, QColor("#3cd6a0"))
-            grad.setColorAt(1.0, QColor("#1c6e53"))
+            grad.setColorAt(0.0, QColor("#2e9ab0"))
+            grad.setColorAt(1.0, QColor("#8f2032"))
             diamond = QPainterPath()
             for idx, (px, py) in enumerate(((23, 11), (33, 23), (23, 35), (13, 23))):
                 if idx == 0:
@@ -747,7 +797,7 @@ def _build_qt_classes() -> Any:
                 else:
                     diamond.lineTo(px, py)
             diamond.closeSubpath()
-            painter.setPen(QPen(QColor("#f6de92"), 1.6))
+            painter.setPen(QPen(QColor("#f2d675"), 1.6))
             painter.setBrush(grad)
             painter.drawPath(diamond)
             painter.end()
@@ -758,12 +808,12 @@ def _build_qt_classes() -> Any:
         painter = QPainter(px)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(QPen(QColor(226, 190, 98, 90), 1.0))
-        painter.setBrush(QColor("#0b1110"))
+        painter.setBrush(QColor("#0d111d"))
         painter.drawEllipse(QRectF(1.0, 1.0, size - 2.0, size - 2.0))
         c = size / 2.0
         r = size * 0.26
         if shape == "triangle":
-            painter.setPen(QPen(QColor("#3cd6a0"), 1.9))
+            painter.setPen(QPen(QColor("#2e9ab0"), 1.9))
             tri = QPainterPath()
             tri.moveTo(c, c - r * 1.1)
             tri.lineTo(c + r * 1.05, c + r * 0.85)
@@ -844,7 +894,7 @@ def _build_qt_classes() -> Any:
             inner = QHBoxLayout()
             inner.setContentsMargins(8, 8, 2, 8)
             inner.setSpacing(10)
-            self._sym = PSSymbolWidget(shape, "#5f756c")
+            self._sym = PSSymbolWidget(shape, "#687999")
             inner.addWidget(self._sym)
 
             col = QVBoxLayout()
@@ -864,24 +914,24 @@ def _build_qt_classes() -> Any:
         def set_active(self, active: bool) -> None:
             self._active = active
             if active:
-                bg = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1c5643, stop:1 #123328)"
-                border = "1px solid #e2be62"
-                tcol = "#f6de92"
-                scol = "#dbe6df"
+                bg = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #164d57, stop:1 #0d2b33)"
+                border = "1px solid #d4af37"
+                tcol = "#f2d675"
+                scol = "#e2e8f5"
             else:
                 bg = "transparent"
                 border = "1px solid transparent"
-                tcol = "#c7d8cf"
-                scol = "#7da393"
+                tcol = "#cbd5e8"
+                scol = "#8599bd"
             self.setStyleSheet(f"QFrame#NavItem {{ background: {bg}; border: {border}; border-radius: 10px; }}")
             self._bar.setStyleSheet(f"background-color: {self._accent if active else 'transparent'}; border-radius: 2px;")
-            self._sym.set_color(self._accent if active else "#5f756c")
+            self._sym.set_color(self._accent if active else "#687999")
             self._title.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {tcol}; background: transparent; border: none;")
             self._sub.setStyleSheet(f"font-size: 11px; color: {scol}; background: transparent; border: none;")
 
         def enterEvent(self, ev: Any) -> None:  # noqa: N802
             if not self._active:
-                self.setStyleSheet("QFrame#NavItem { background-color: #12211d; border: 1px solid #2b473e; border-radius: 10px; }")
+                self.setStyleSheet("QFrame#NavItem { background-color: #161f33; border: 1px solid #2b5566; border-radius: 10px; }")
             super().enterEvent(ev)
 
         def leaveEvent(self, ev: Any) -> None:  # noqa: N802
@@ -901,9 +951,9 @@ def _build_qt_classes() -> Any:
             self,
             *,
             height: int = 136,
-            bg_color: str = "#080d0c",
+            bg_color: str = "#09141a",
             border_color: str = "transparent",
-            fg_color: str = "#9cb0a7",
+            fg_color: str = "#9ec0cc",
             radius: int = 8,
             parent: QWidget | None = None,
         ) -> None:
@@ -1032,7 +1082,7 @@ def _build_qt_classes() -> Any:
             self.img_label = QLabel()
             self.img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.img_label.setMinimumHeight(440)
-            self.img_label.setStyleSheet("background: #060a09; border: 1px solid #2b473e; border-radius: 10px;")
+            self.img_label.setStyleSheet("background: #07090f; border: 1px solid #2b5566; border-radius: 10px;")
             lay.addWidget(self.img_label, 1)
 
             nav = QHBoxLayout()
@@ -1250,6 +1300,7 @@ def _build_qt_classes() -> Any:
             self._storage_root = "/mnt/ext1"
             self._nav_buttons: list[SidebarNavItem] = []
             self._mods_loaded_once = False
+            self._bug_images: list[Path] = []
 
             self.setStyleSheet(THEME_QSS)
             icon_file = ASSETS_DIR / "builder-icon.png"
@@ -1321,7 +1372,7 @@ def _build_qt_classes() -> Any:
 
             for idx, (shape, accent) in enumerate(
                 (
-                    ("triangle", "#3cd6a0"),
+                    ("triangle", "#2e9ab0"),
                     ("square", "#e882b8"),
                     ("circle", "#f66c60"),
                     ("cross", "#70b4fc"),
@@ -1329,6 +1380,8 @@ def _build_qt_classes() -> Any:
             ):
                 item = SidebarNavItem(shape, accent)
                 item.clicked.connect(lambda i=idx: self._select_page(i))
+                if idx == 2 and DEFAULT_GAMEBANANA_GAME_ID <= 0:
+                    item.setVisible(False)
                 sb_lay.addWidget(item)
                 self._nav_buttons.append(item)
 
@@ -1493,9 +1546,7 @@ def _build_qt_classes() -> Any:
             self.lbl_res = QLabel()
             self.lbl_res.setObjectName("FieldLabel")
             self.res_combo = QComboBox()
-            self.res_combo.addItem("1440p (2560x1440 — Standard)", "2560x1440")
-            self.res_combo.addItem("1080p (1920x1080 — Minimum)", "1920x1080")
-            self.res_combo.addItem("4K (3840x2160 — Experimental)", "3840x2160")
+            self.res_combo.addItem("1440p → 4K HDMI (2560x1440 — Recommended)", "2560x1440")
             res_idx = self.res_combo.findData(DEFAULT_RES)
             if res_idx >= 0:
                 self.res_combo.setCurrentIndex(res_idx)
@@ -1553,6 +1604,7 @@ def _build_qt_classes() -> Any:
 
             self.chk_pretranslate = QCheckBox()
             self.chk_pretranslate.setChecked(True)
+            self.chk_pretranslate.setVisible(False)  # Always enabled by default so users cannot break shader rendering
             self.chk_ffpkg = QCheckBox()
             self.chk_ffpkg.setChecked(True)
             self.chk_ffpkg.toggled.connect(lambda _v: self._refresh_tree())
@@ -1560,7 +1612,6 @@ def _build_qt_classes() -> Any:
             c2_lay.addWidget(self.c2_title)
             c2_lay.addWidget(self.c2_hint)
             c2_lay.addLayout(grid)
-            c2_lay.addWidget(self.chk_pretranslate)
             c2_lay.addWidget(self.chk_ffpkg)
             lay.addWidget(c2)
             lay.addStretch(1)
@@ -1646,9 +1697,9 @@ def _build_qt_classes() -> Any:
             a_lay.addLayout(row_url)
             a_lay.addWidget(self.lbl_cover_file)
             a_lay.addLayout(row_cov)
-            a_lay.addWidget(self.lbl_logo_file)
-            a_lay.addLayout(row_logo)
-            a_lay.addLayout(logo_opt_row)
+            # Single-cover-only UX: keep logo controls hidden/disabled so a logo is never overlaid onto cover art.
+            for _w in (self.lbl_logo_file, self.logo_edit, self.btn_browse_logo, self.chk_logo_icon, self.chk_logo_pic0):
+                _w.setVisible(False)
             a_lay.addLayout(art_btn_row)
             lay.addWidget(c_art)
 
@@ -1809,9 +1860,9 @@ def _build_qt_classes() -> Any:
 
             self.lbl_mod_preview = AspectThumbWidget(
                 height=104,
-                bg_color="#080d0c",
-                border_color="#2b473e",
-                fg_color="#9cb0a7",
+                bg_color="#09141a",
+                border_color="#2b5566",
+                fg_color="#9ec0cc",
                 radius=8,
             )
             self.lbl_mod_preview.set_placeholder("")
@@ -1977,10 +2028,23 @@ def _build_qt_classes() -> Any:
             c_upd = QFrame()
             c_upd.setObjectName("Card")
             u_lay = QVBoxLayout(c_upd)
-            u_lay.setContentsMargins(16, 14, 16, 14)
-            u_lay.setSpacing(8)
+            u_lay.setContentsMargins(16, 10, 16, 10)
+            u_lay.setSpacing(6)
+            self.btn_toggle_upd = QPushButton()
+            self.btn_toggle_upd.setObjectName("CardTitle")
+            self.btn_toggle_upd.setFlat(True)
+            self.btn_toggle_upd.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_toggle_upd.setStyleSheet("text-align: left; font-weight: 700; color: #f5c451; border: none; padding: 2px 0;")
+            self._upd_expanded = False
+            self.btn_toggle_upd.clicked.connect(self._toggle_upd_card)
+            u_lay.addWidget(self.btn_toggle_upd)
+
+            self._upd_body = QWidget()
+            ub_lay = QVBoxLayout(self._upd_body)
+            ub_lay.setContentsMargins(0, 4, 0, 0)
+            ub_lay.setSpacing(8)
             self.c_upd_title = QLabel()
-            self.c_upd_title.setObjectName("CardTitle")
+            self.c_upd_title.setVisible(False)
             self.c_upd_hint = QLabel()
             self.c_upd_hint.setObjectName("CardHint")
             self.c_upd_hint.setWordWrap(True)
@@ -2009,12 +2073,130 @@ def _build_qt_classes() -> Any:
             self.btn_push_update = QPushButton()
             self.btn_push_update.clicked.connect(self._on_push_update)
 
-            u_lay.addWidget(self.c_upd_title)
-            u_lay.addWidget(self.c_upd_hint)
-            u_lay.addLayout(det_row)
-            u_lay.addLayout(upd_opts)
-            u_lay.addWidget(self.btn_push_update, 0, Qt.AlignmentFlag.AlignLeft)
+            ub_lay.addWidget(self.c_upd_hint)
+            ub_lay.addLayout(det_row)
+            ub_lay.addLayout(upd_opts)
+            ub_lay.addWidget(self.btn_push_update, 0, Qt.AlignmentFlag.AlignLeft)
+            self._upd_body.setVisible(False)
+            u_lay.addWidget(self._upd_body)
             lay.addWidget(c_upd)
+
+            c_saves = QFrame()
+            c_saves.setObjectName("Card")
+            s_lay = QVBoxLayout(c_saves)
+            s_lay.setContentsMargins(16, 10, 16, 10)
+            s_lay.setSpacing(6)
+            self.btn_toggle_saves = QPushButton()
+            self.btn_toggle_saves.setObjectName("CardTitle")
+            self.btn_toggle_saves.setFlat(True)
+            self.btn_toggle_saves.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_toggle_saves.setStyleSheet("text-align: left; font-weight: 700; color: #f5c451; border: none; padding: 2px 0;")
+            self._saves_expanded = False
+            self.btn_toggle_saves.clicked.connect(self._toggle_saves_card)
+            s_lay.addWidget(self.btn_toggle_saves)
+
+            self._saves_body = QWidget()
+            sb2_lay = QVBoxLayout(self._saves_body)
+            sb2_lay.setContentsMargins(0, 4, 0, 0)
+            sb2_lay.setSpacing(8)
+            self.c_saves_title = QLabel()
+            self.c_saves_title.setVisible(False)
+            self.c_saves_hint = QLabel()
+            self.c_saves_hint.setObjectName("CardHint")
+            self.c_saves_hint.setWordWrap(True)
+
+            prof_row = QHBoxLayout()
+            self.btn_refresh_saves = QPushButton()
+            self.btn_refresh_saves.clicked.connect(self._on_refresh_saves)
+            self.saves_profile_combo = QComboBox()
+            self.saves_profile_combo.addItem("default", "default")
+            prof_row.addWidget(self.btn_refresh_saves)
+            prof_row.addWidget(self.saves_profile_combo, 1)
+
+            save_btn_row = QHBoxLayout()
+            self.btn_export_save = QPushButton()
+            self.btn_export_save.clicked.connect(self._on_export_save)
+            self.btn_import_save_zip = QPushButton()
+            self.btn_import_save_zip.clicked.connect(self._on_import_save_zip)
+            self.btn_import_save_dir = QPushButton()
+            self.btn_import_save_dir.clicked.connect(self._on_import_save_dir)
+            save_btn_row.addWidget(self.btn_export_save)
+            save_btn_row.addWidget(self.btn_import_save_zip)
+            save_btn_row.addWidget(self.btn_import_save_dir)
+            save_btn_row.addStretch(1)
+
+            sb2_lay.addWidget(self.c_saves_hint)
+            sb2_lay.addLayout(prof_row)
+            sb2_lay.addLayout(save_btn_row)
+            self._saves_body.setVisible(False)
+            s_lay.addWidget(self._saves_body)
+            lay.addWidget(c_saves)
+
+            c_bug = QFrame()
+            c_bug.setObjectName("Card")
+            b_lay = QVBoxLayout(c_bug)
+            b_lay.setContentsMargins(16, 10, 16, 10)
+            b_lay.setSpacing(6)
+            self.btn_toggle_bug = QPushButton()
+            self.btn_toggle_bug.setObjectName("CardTitle")
+            self.btn_toggle_bug.setFlat(True)
+            self.btn_toggle_bug.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_toggle_bug.setStyleSheet(
+                "text-align: left; font-weight: 700; color: #f5c451; border: none; padding: 2px 0;"
+            )
+            self._bug_expanded = False
+            self.btn_toggle_bug.clicked.connect(self._toggle_bug_card)
+            b_lay.addWidget(self.btn_toggle_bug)
+
+            self._bug_body = QWidget()
+            bb_lay = QVBoxLayout(self._bug_body)
+            bb_lay.setContentsMargins(0, 4, 0, 0)
+            bb_lay.setSpacing(8)
+            self.c_bug_hint = QLabel()
+            self.c_bug_hint.setObjectName("CardHint")
+            self.c_bug_hint.setWordWrap(True)
+
+            self.lbl_bug_title = QLabel()
+            self.lbl_bug_title.setObjectName("FieldLabel")
+            self.bug_title_edit = QLineEdit()
+
+            self.lbl_bug_desc = QLabel()
+            self.lbl_bug_desc.setObjectName("FieldLabel")
+            self.bug_desc_edit = QPlainTextEdit()
+            self.bug_desc_edit.setMaximumHeight(76)
+
+            img_row = QHBoxLayout()
+            self.btn_bug_add_imgs = QPushButton()
+            self.btn_bug_add_imgs.clicked.connect(self._on_bug_add_imgs)
+            self.btn_bug_clear_imgs = QPushButton()
+            self.btn_bug_clear_imgs.clicked.connect(self._on_bug_clear_imgs)
+            self.lbl_bug_imgs = QLabel()
+            self.lbl_bug_imgs.setObjectName("CardHint")
+            img_row.addWidget(self.btn_bug_add_imgs)
+            img_row.addWidget(self.btn_bug_clear_imgs)
+            img_row.addWidget(self.lbl_bug_imgs, 1)
+
+            bug_btn_row = QHBoxLayout()
+            self.btn_bug_zip_only = QPushButton()
+            self.btn_bug_zip_only.clicked.connect(lambda: self._on_create_bug_report(open_github=False))
+            self.btn_bug_open_gh = QPushButton()
+            self.btn_bug_open_gh.setObjectName("PrimaryBtn")
+            self.btn_bug_open_gh.clicked.connect(lambda: self._on_create_bug_report(open_github=True))
+            bug_btn_row.addWidget(self.btn_bug_zip_only)
+            bug_btn_row.addWidget(self.btn_bug_open_gh)
+            bug_btn_row.addStretch(1)
+
+            bb_lay.addWidget(self.c_bug_hint)
+            bb_lay.addWidget(self.lbl_bug_title)
+            bb_lay.addWidget(self.bug_title_edit)
+            bb_lay.addWidget(self.lbl_bug_desc)
+            bb_lay.addWidget(self.bug_desc_edit)
+            bb_lay.addLayout(img_row)
+            bb_lay.addLayout(bug_btn_row)
+            self._bug_body.setVisible(False)
+            b_lay.addWidget(self._bug_body)
+            lay.addWidget(c_bug)
+
             lay.addStretch(1)
             return self._wrap_scroll(page)
 
@@ -2051,7 +2233,7 @@ def _build_qt_classes() -> Any:
             if self._ps5_connected:
                 ip = self.ip_edit.text().strip()
                 self.lbl_sidebar_status.setText(f"● PS5: {ip}\n{self._storage_root}")
-                self.lbl_sidebar_status.setStyleSheet("color: #3cd6a0; font-weight: 700;")
+                self.lbl_sidebar_status.setStyleSheet("color: #2e9ab0; font-weight: 700;")
                 self.btn_connect_sb.setText(f"✓ {t['btn_connected_sidebar']}")
             else:
                 self.lbl_sidebar_status.setText(t["status_ready"])
@@ -2140,12 +2322,31 @@ def _build_qt_classes() -> Any:
             self.chk_force.setText(t["chk_force"])
             self.lbl_deploy_note.setText(t["deploy_auto_note"])
             self.c_upd_title.setText(t["card_update_title"])
+            self.btn_toggle_upd.setText(f"{'▾' if self._upd_expanded else '▸'}  {t['card_update_title']}")
             self.c_upd_hint.setText(t["card_update_hint"])
             self.btn_detect_game.setText(t["btn_detect_game"])
             self.chk_upd_eboot.setText(t["chk_upd_eboot"])
             self.chk_upd_art.setText(t["chk_upd_art"])
             self.chk_upd_ini.setText(t["chk_upd_ini"])
             self.btn_push_update.setText(t["btn_push_update"])
+            self.c_saves_title.setText(t["card_saves_title"])
+            self.btn_toggle_saves.setText(f"{'▾' if self._saves_expanded else '▸'}  {t['card_saves_title']}")
+            self.c_saves_hint.setText(t["card_saves_hint"])
+            self.btn_refresh_saves.setText(t["btn_refresh_saves"])
+            self.btn_export_save.setText(t["btn_export_save"])
+            self.btn_import_save_zip.setText(t["btn_import_save_zip"])
+            self.btn_import_save_dir.setText(t["btn_import_save_dir"])
+            self.btn_toggle_bug.setText(f"{'▾' if self._bug_expanded else '▸'}  {t['card_bug_title']}")
+            self.c_bug_hint.setText(t["card_bug_hint"])
+            self.lbl_bug_title.setText(t["lbl_bug_title"])
+            self.bug_title_edit.setPlaceholderText(t["ph_bug_title"])
+            self.lbl_bug_desc.setText(t["lbl_bug_desc"])
+            self.bug_desc_edit.setPlaceholderText(t["ph_bug_desc"])
+            self.btn_bug_add_imgs.setText(t["btn_bug_add_imgs"])
+            self.btn_bug_clear_imgs.setText(t["btn_bug_clear_imgs"])
+            self._refresh_bug_imgs_label()
+            self.btn_bug_zip_only.setText(t["btn_bug_zip_only"])
+            self.btn_bug_open_gh.setText(t["btn_bug_open_gh"])
             if self._installed_info is not None:
                 sz = (
                     f"{self._installed_info.eboot_size / (1024 * 1024):.1f} MiB"
@@ -2578,8 +2779,8 @@ def _build_qt_classes() -> Any:
 
                 thumb = AspectThumbWidget(
                     height=136,
-                    bg_color="#080d0c",
-                    fg_color="#9cb0a7",
+                    bg_color="#09141a",
+                    fg_color="#9ec0cc",
                     radius=8,
                 )
                 clay.addWidget(thumb)
@@ -2891,11 +3092,30 @@ def _build_qt_classes() -> Any:
             layout = str(self.layout_combo.currentData() or "western")
             prompts_dir = self._resolve_prompts_dir(title_dir, layout)
             shaders_dir = (
-                (title_dir / "shader-cache")
-                if (title_dir / "shader-cache" / "shader-cache.pack").is_file()
-                else default_shaders_dir()
+                title_dir
+                if (title_dir / "shader_cache.preload.pack").is_file()
+                else (
+                    (title_dir / "shader-cache")
+                    if (title_dir / "shader-cache" / "shader-cache.pack").is_file()
+                    else default_shaders_dir()
+                )
             )
             use_ffpkg = self.chk_ffpkg.isChecked()
+            game_txt = self.game_edit.text().strip()
+            game_dir_arg = Path(game_txt).expanduser() if game_txt else None
+            if not use_ffpkg and not (title_dir / "game" / "exefs").is_dir():
+                if game_dir_arg is None or not game_dir_arg.is_dir() or (
+                    not (game_dir_arg / "exefs" / "main").is_file()
+                    and not (game_dir_arg / "program" / "1" / "exefs" / "main").is_file()
+                ):
+                    self._select_page(0)
+                    msg = (
+                        "En modo archivos sueltos debes seleccionar tu carpeta 'Decrypted Game' (con exefs/main o program/1/exefs/main) para poder subir los archivos del juego a la PS5."
+                        if self._lang == "es"
+                        else "In loose-files mode you must select your 'Decrypted Game' folder (containing exefs/main or program/1/exefs/main) so the game files can be uploaded to PS5."
+                    )
+                    QMessageBox.warning(self, TITLE_ID, msg)
+                    return
             self._set_busy(True, label="FTP Deploy...")
 
             def _do_deploy(emit: Callable[[int, str], None]) -> Any:
@@ -2909,10 +3129,15 @@ def _build_qt_classes() -> Any:
                         dry_run=dry_run,
                         progress_cb=lambda m: emit(50, m),
                     )
+                game_txt = self.game_edit.text().strip()
+                game_dir_arg = Path(game_txt).expanduser() if game_txt else None
+                if game_dir_arg is not None and not game_dir_arg.is_dir():
+                    game_dir_arg = None
                 return deploy_full_title(
                     host,
                     int(self.port_spin.value()),
                     title_dir,
+                    game_dir=game_dir_arg,
                     storage_root=self._storage_root,
                     prompts_dir=prompts_dir,
                     prompts_layout=layout,
@@ -3033,6 +3258,235 @@ def _build_qt_classes() -> Any:
                 "(saves/user_<uid>/ protected)."
             )
 
+        def _on_refresh_saves(self) -> None:
+            if self._is_busy():
+                return
+            host = self.ip_edit.text().strip()
+            if not host:
+                QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_ip"])
+                return
+            port = int(self.port_spin.value())
+            self._set_busy(True, "Scanning PS5 save profiles...")
+            self._worker = TaskWorker(
+                lambda _emit: list_remote_save_profiles(host, port, storage_root="/data")
+            )
+            self._worker.progress.connect(self._on_progress)
+            self._worker.finished_ok.connect(self._on_refresh_saves_done)
+            self._worker.failed.connect(self._on_task_failed)
+            self._worker.start()
+
+        def _on_refresh_saves_done(self, profiles: Any) -> None:
+            self._set_busy(False)
+            self.saves_profile_combo.clear()
+            if not profiles:
+                self.saves_profile_combo.addItem("default (empty)", "default")
+                self._log(f"[saves] No existing saves found under /data/{DATA_SLUG}/saves/.")
+                return
+            for p in profiles:
+                self.saves_profile_combo.addItem(p.label(), p.name)
+            self._log(f"[saves] Detected {len(profiles)} save profile(s) on PS5.")
+
+        def _on_export_save(self) -> None:
+            if self._is_busy():
+                return
+            host = self.ip_edit.text().strip()
+            if not host:
+                QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_ip"])
+                return
+            profile = str(self.saves_profile_combo.currentData() or "default")
+            safe_prof = profile.replace("(", "").replace(")", "")
+            default_zip = str(Path.home() / f"{DATA_SLUG}-{safe_prof}-save.zip")
+            out_file, _ = QFileDialog.getSaveFileName(
+                self, UI_STRINGS[self._lang]["btn_export_save"], default_zip, "ZIP Archive (*.zip)"
+            )
+            if not out_file:
+                return
+            port = int(self.port_spin.value())
+            self._set_busy(True, f"Exporting PS5 save ({profile})...")
+            self._worker = TaskWorker(
+                lambda emit: export_saves_from_ps5(
+                    host,
+                    port,
+                    Path(out_file),
+                    profile=profile,
+                    storage_root="/data",
+                    progress_cb=lambda m: emit(50, m),
+                )
+            )
+            self._worker.progress.connect(self._on_progress)
+            self._worker.finished_ok.connect(
+                lambda r: (self._set_busy(False), self._log(f"[ok] Save exported -> {r['out_path']} ({r['files']} files)"))
+            )
+            self._worker.failed.connect(self._on_task_failed)
+            self._worker.start()
+
+        def _do_import_save(self, src_path: Path) -> None:
+            if self._is_busy():
+                return
+            host = self.ip_edit.text().strip()
+            if not host:
+                QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_ip"])
+                return
+            ans = QMessageBox.question(
+                self,
+                TITLE_ID,
+                UI_STRINGS[self._lang]["saves_confirm_import"],
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+            profile = str(self.saves_profile_combo.currentData() or "default")
+            port = int(self.port_spin.value())
+            self._set_busy(True, f"Importing save -> PS5 ({profile})...")
+            self._worker = TaskWorker(
+                lambda emit: import_saves_to_ps5(
+                    host,
+                    port,
+                    src_path,
+                    profile=profile,
+                    storage_root="/data",
+                    progress_cb=lambda m: emit(50, m),
+                )
+            )
+            self._worker.progress.connect(self._on_progress)
+            self._worker.finished_ok.connect(
+                lambda r: (
+                    self._set_busy(False),
+                    self._log(
+                        f"[ok] Save imported -> {r['remote_dir']} ({r['files']} files"
+                        + (f", backup: {r['backup_zip']})" if r.get("backup_zip") else ")")
+                    ),
+                )
+            )
+            self._worker.failed.connect(self._on_task_failed)
+            self._worker.start()
+
+        def _on_import_save_zip(self) -> None:
+            zip_file, _ = QFileDialog.getOpenFileName(
+                self, UI_STRINGS[self._lang]["btn_import_save_zip"], str(Path.home()), "ZIP Archive (*.zip)"
+            )
+            if zip_file:
+                self._do_import_save(Path(zip_file))
+
+        def _on_import_save_dir(self) -> None:
+            folder = QFileDialog.getExistingDirectory(
+                self, UI_STRINGS[self._lang]["btn_import_save_dir"], str(Path.home())
+            )
+            if folder:
+                self._do_import_save(Path(folder))
+
+        def _toggle_upd_card(self) -> None:
+            self._upd_expanded = not self._upd_expanded
+            self._upd_body.setVisible(self._upd_expanded)
+            t = UI_STRINGS[self._lang]
+            self.btn_toggle_upd.setText(f"{'▾' if self._upd_expanded else '▸'}  {t['card_update_title']}")
+
+        def _toggle_saves_card(self) -> None:
+            self._saves_expanded = not self._saves_expanded
+            self._saves_body.setVisible(self._saves_expanded)
+            t = UI_STRINGS[self._lang]
+            self.btn_toggle_saves.setText(f"{'▾' if self._saves_expanded else '▸'}  {t['card_saves_title']}")
+
+        def _toggle_bug_card(self) -> None:
+            self._bug_expanded = not self._bug_expanded
+            self._bug_body.setVisible(self._bug_expanded)
+            t = UI_STRINGS[self._lang]
+            self.btn_toggle_bug.setText(f"{'▾' if self._bug_expanded else '▸'}  {t['card_bug_title']}")
+
+        def _refresh_bug_imgs_label(self) -> None:
+            t = UI_STRINGS[self._lang]
+            if not self._bug_images:
+                self.lbl_bug_imgs.setText(t["lbl_bug_no_imgs"])
+            else:
+                names = ", ".join(p.name for p in self._bug_images[:3])
+                if len(self._bug_images) > 3:
+                    names += f" (+{len(self._bug_images) - 3})"
+                self.lbl_bug_imgs.setText(f"{t['lbl_bug_imgs_count'].format(n=len(self._bug_images))}: {names}")
+
+        def _on_bug_add_imgs(self) -> None:
+            files, _ = QFileDialog.getOpenFileNames(
+                self,
+                UI_STRINGS[self._lang]["btn_bug_add_imgs"],
+                str(Path.home()),
+                "Images (*.png *.jpg *.jpeg *.webp)",
+            )
+            if files:
+                existing = {p.resolve() for p in self._bug_images}
+                for f in files:
+                    p = Path(f)
+                    if p.is_file() and p.resolve() not in existing:
+                        self._bug_images.append(p)
+                        existing.add(p.resolve())
+                self._refresh_bug_imgs_label()
+
+        def _on_bug_clear_imgs(self) -> None:
+            self._bug_images.clear()
+            self._refresh_bug_imgs_label()
+
+        def _on_create_bug_report(self, *, open_github: bool) -> None:
+            if self._is_busy():
+                return
+            host = self.ip_edit.text().strip()
+            port = int(self.port_spin.value())
+            storage_root = self._storage_root
+            out_dir = Path(self.out_edit.text().strip() or str(default_title_dir())) / "bug_reports"
+            title = self.bug_title_edit.text().strip()
+            description = self.bug_desc_edit.toPlainText().strip()
+            screenshots = list(self._bug_images)
+            console_text = self.log_box.toPlainText()
+            deploy_mode = "ffpkg" if self.chk_ffpkg.isChecked() else "loose"
+            resolution = f"{self.res_combo.currentText()} @ {int(self.fps_combo.currentData() or DEFAULT_FPS_CAP)}Hz"
+            hud_text = self.hud_pos_combo.currentText()
+
+            self._set_busy(True, "Collecting PS5 logs & building diagnostic .zip...")
+            self._worker = TaskWorker(
+                lambda emit: create_bug_report_bundle(
+                    out_dir=out_dir,
+                    title=title,
+                    description=description,
+                    images=screenshots,
+                    ps5_host=host or None,
+                    ps5_port=port,
+                    storage_root=storage_root,
+                    builder_log_text=console_text,
+                    config_summary={
+                        "Deploy Mode": deploy_mode,
+                        "Resolution": resolution,
+                        "HUD": hud_text,
+                    },
+                    progress_cb=lambda m: emit(50, m),
+                )
+            )
+            self._worker.progress.connect(self._on_progress)
+            self._worker.finished_ok.connect(
+                lambda res: self._on_bug_report_done(res, open_github=open_github)
+            )
+            self._worker.failed.connect(self._on_task_failed)
+            self._worker.start()
+
+        def _on_bug_report_done(self, result: Any, *, open_github: bool) -> None:
+            self._set_busy(False)
+            zip_path = result.zip_path
+            self._log(
+                f"[bug] Bundle ready: {zip_path} "
+                f"(ps5_logs={len(result.collected_logs)}, screenshots={len(result.attached_images)})"
+            )
+            open_folder_in_file_manager(zip_path.parent)
+            if open_github:
+                if open_url_in_browser(result.issue_url):
+                    self._log(f"[bug] Opened GitHub Issue in browser -> {result.issue_url[:96]}...")
+                else:
+                    QDesktopServices.openUrl(QUrl(result.issue_url))
+            QMessageBox.information(
+                self,
+                TITLE_ID,
+                UI_STRINGS[self._lang]["bug_done_msg"].format(
+                    zip_path=str(zip_path),
+                    logs=len(result.collected_logs),
+                    imgs=len(result.attached_images),
+                ),
+            )
+
         def _on_build(self, *, deploy_after: bool) -> None:
             if self._is_busy():
                 return
@@ -3041,6 +3495,26 @@ def _build_qt_classes() -> Any:
                 self._select_page(0)
                 QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang][err_key])
                 return
+            game_source = Path(self.game_edit.text().strip()).expanduser()
+            if not game_source.exists():
+                self._select_page(0)
+                QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_game"])
+                return
+            if game_source.is_dir():
+                has_valid_exefs = (
+                    (game_source / "exefs" / "main").is_file()
+                    or (game_source / "program" / "1" / "exefs" / "main").is_file()
+                    or any((d / "exefs" / "main").is_file() for d in (game_source / "updates").glob("*") if d.is_dir())
+                )
+                if not has_valid_exefs:
+                    self._select_page(0)
+                    msg = (
+                        "La carpeta seleccionada no contiene binarios desencriptados válidos (exefs/main o program/1/exefs/main)."
+                        if self._lang == "es"
+                        else "Selected folder does not contain valid decrypted binaries (exefs/main or program/1/exefs/main)."
+                    )
+                    QMessageBox.warning(self, TITLE_ID, msg)
+                    return
             cover_txt = self.cover_edit.text().strip()
             logo_txt = self.logo_edit.text().strip()
             if not (cover_txt and Path(cover_txt).is_file()):
@@ -3053,16 +3527,61 @@ def _build_qt_classes() -> Any:
                 QMessageBox.warning(self, TITLE_ID, UI_STRINGS[self._lang]["err_no_ip"])
                 return
 
-            game_source = Path(self.game_edit.text().strip()).expanduser()
             title_dir = Path(self.out_edit.text().strip() or str(default_title_dir()))
             res = str(self.res_combo.currentData() or DEFAULT_RES)
+            res_label = self.res_combo.currentText()
             hz = int(self.fps_combo.currentData() or DEFAULT_FPS_CAP)
             hud_pos = str(self.hud_pos_combo.currentData() or DEFAULT_HUD_POS)
             fps_hud = hud_pos != "off"
             frame_gen = str(self.framegen_combo.currentData() or "off") if SUPPORTS_FRAMEGEN else "off"
             layout = str(self.layout_combo.currentData() or "western")
             use_ffpkg = self.chk_ffpkg.isChecked()
-            include_shaders = self.chk_pretranslate.isChecked()
+            include_shaders = True  # Mandatory offline shaders so rendering never breaks
+
+            if self._lang == "es":
+                pkg_txt = f"All-in-One UFS2 ({TITLE_ID}.ffpkg)" if use_ffpkg else f"Archivos sueltos (homebrew/{TITLE_ID}/)"
+                summary = (
+                    f"Confirma las opciones antes de iniciar:\n\n"
+                    f"• Dump del juego: {game_source}\n"
+                    f"• Resolución: {res_label} @ {hz} FPS\n"
+                    f"• HUD de FPS: {self.hud_pos_combo.currentText()}\n"
+                    f"• Botones: {self.layout_combo.currentText()}\n"
+                    f"• Empaquetado: {pkg_txt}\n"
+                    f"• Shaders offline SPIR-V: Incluidos (obligatorio)\n"
+                    f"• Portada 4K: {Path(cover_txt).name}\n"
+                )
+                if deploy_after:
+                    summary += (
+                        f"• Destino PS5: {self.ip_edit.text().strip()}:{int(self.port_spin.value())} "
+                        f"({self._storage_root}, saves/user_<uid>/ protegidos)\n"
+                    )
+                summary += "\n¿Continuar?"
+            else:
+                pkg_txt = f"All-in-One UFS2 ({TITLE_ID}.ffpkg)" if use_ffpkg else f"Loose files (homebrew/{TITLE_ID}/)"
+                summary = (
+                    f"Confirm selected options before starting:\n\n"
+                    f"• Game Dump: {game_source}\n"
+                    f"• Resolution: {res_label} @ {hz} FPS\n"
+                    f"• FPS HUD: {self.hud_pos_combo.currentText()}\n"
+                    f"• Prompts: {self.layout_combo.currentText()}\n"
+                    f"• Packaging: {pkg_txt}\n"
+                    f"• Offline SPIR-V Shaders: Included (mandatory)\n"
+                    f"• 4K Cover Art: {Path(cover_txt).name}\n"
+                )
+                if deploy_after:
+                    summary += (
+                        f"• PS5 Target: {self.ip_edit.text().strip()}:{int(self.port_spin.value())} "
+                        f"({self._storage_root}, saves/user_<uid>/ protected)\n"
+                    )
+                summary += "\nProceed?"
+
+            if QMessageBox.question(
+                self,
+                TITLE_ID,
+                summary,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                return
             artwork_opts = ArtworkOptions(
                 cover_image=Path(cover_txt),
                 logo_image=Path(logo_txt) if (logo_txt and Path(logo_txt).is_file()) else None,
@@ -3121,7 +3640,10 @@ def _build_qt_classes() -> Any:
                         log_cb=lambda m: emit(50, m),
                     )
                     effective_game = game_source
-                    if effective_game.is_file() or not (effective_game / "exefs").is_dir():
+                    if effective_game.is_file() or (
+                        not (effective_game / "exefs").is_dir()
+                        and not (effective_game / "program" / "1" / "exefs").is_dir()
+                    ):
                         effective_game = resolve_game_source(
                             effective_game,
                             work_dir=title_dir.parent / "extracted-dumps",
@@ -3129,8 +3651,11 @@ def _build_qt_classes() -> Any:
                             keys_path=None,
                             log_cb=lambda m: emit(65, m),
                         )
-                    if include_shaders and (title_dir / "shader-cache" / "shader-cache.pack").is_file():
-                        resolved_shaders_dir = title_dir / "shader-cache"
+                    if include_shaders:
+                        if (title_dir / "shader_cache.preload.pack").is_file():
+                            resolved_shaders_dir = title_dir
+                        elif (title_dir / "shader-cache" / "shader-cache.pack").is_file():
+                            resolved_shaders_dir = title_dir / "shader-cache"
 
                     if use_ffpkg:
                         emit(72, f"[ffpkg] Packing All-in-One UFS2 {TITLE_ID}.ffpkg...")
@@ -3170,6 +3695,7 @@ def _build_qt_classes() -> Any:
                             self.ip_edit.text().strip(),
                             int(self.port_spin.value()),
                             title_dir,
+                            game_dir=game_source if game_source.is_dir() else None,
                             storage_root=self._storage_root,
                             prompts_dir=resolved_prompts_dir,
                             prompts_layout=layout,

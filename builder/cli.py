@@ -42,6 +42,7 @@ from builder.ftp_deploy import (
     DEFAULT_TITLE_DIR,
     SUPPORTED_STORAGE_ROOTS,
     default_prompts_dir,
+    deploy_ffpkg,
     deploy_full_title,
     deploy_title_update,
     detect_installed_title,
@@ -647,6 +648,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--generate-artwork", action="store_true", help="Generate/update sce_sys artwork without rebuilding eboot.")
     parser.add_argument("--detect-installed", action="store_true", help=f"Auto-detect whether {TITLE_ID} already exists on PS5 over FTP.")
     parser.add_argument("--update-only", action="store_true", help=f"Fast incremental FTP update for existing {TITLE_ID} (eboot.bin + sce_sys + appmeta).")
+    parser.add_argument("--ffpkg", action="store_true", help=f"Pack/deploy all-in-one ShadowMountPlus UFS2 {TITLE_ID}.ffpkg image.")
     return parser
 
 
@@ -696,10 +698,14 @@ def main(argv: list[str] | None = None) -> int:
         ran_action = True
         print(format_layout(lang=args.lang, storage_root=args.storage))
 
+    ffpkg_out: Path | None = (title_dir.parent / f"{TITLE_ID}.ffpkg") if args.ffpkg else None
+    resolved_game_dir: Path | None = args.game_file or args.game_dir
+
     if args.build:
         ran_action = True
         env_game = env_get("GAME_DIR")
         game_dir = args.game_file or args.game_dir or (Path(env_game) if env_game else None)
+        resolved_game_dir = game_dir
         if game_dir is None:
             print(t["need_game_dir"], file=sys.stderr)
             return 2
@@ -732,6 +738,7 @@ def main(argv: list[str] | None = None) -> int:
             jobs=args.jobs,
             artwork_options=artwork_opts,
             keys_path=args.keys,
+            build_ffpkg_out=ffpkg_out,
             log_cb=print,
         )
         print(f"{t['build_done']} {eboot}")
@@ -772,6 +779,16 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
                 progress_cb=print,
             )
+        elif args.ffpkg:
+            ffpkg_file = ffpkg_out or (title_dir.parent / f"{TITLE_ID}.ffpkg")
+            result = deploy_ffpkg(
+                host=args.deploy_ftp or "",
+                port=args.port,
+                ffpkg_path=ffpkg_file,
+                storage_root=args.storage,
+                dry_run=args.dry_run,
+                progress_cb=print,
+            )
         else:
             result = deploy_full_title(
                 host=args.deploy_ftp or "",
@@ -781,6 +798,7 @@ def main(argv: list[str] | None = None) -> int:
                 prompts_dir=prompts_dir,
                 prompts_layout=args.prompts_layout,
                 shader_cache_dir=shaders_dir,
+                game_dir=resolved_game_dir,
                 include_shaders=args.include_shaders,
                 include_prompts=args.include_prompts,
                 include_game=args.include_game,
