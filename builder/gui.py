@@ -430,7 +430,7 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "lbl_hud_pos": "FPS HUD Position",
         "lbl_framegen": "Frame Generation",
         "chk_pretranslate": "Include offline shader-cache.pack (pre-translated SPIR-V shaders)",
-        "chk_ffpkg": f"Package as All-in-One UFS2 .ffpkg for ShadowMountPlus ({TITLE_ID}.ffpkg — Recommended)",
+        "chk_ffpkg": f"Package as All-in-One UFS2 .ffpkg ({TITLE_ID}.ffpkg — leave UNCHECKED for fast eboot.bin updates)",
         # Page 2: Layout & Art
         "p2_eyebrow": "VISUAL IDENTITY & FOLDER LAYOUT",
         "p2_title": "PS5 Layout & Cover Art",
@@ -489,7 +489,11 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "shader-cache.pack (skipping unchanged files by SIZE). Per-user saves in saves/user_<uid>/ are strictly protected."
         ),
         "card_update_title": f"Auto-Detect Installed Game ({TITLE_ID}) & Fast Update",
-        "card_update_hint": f"Detects if {TITLE_ID} already exists on your PS5 and sends only updated eboot.bin / 4K artwork / param.json (mirroring /user/appmeta/{TITLE_ID}) without re-uploading RomFS.",
+        "card_update_hint": (
+            f"Detects if {TITLE_ID} already exists on your PS5 and sends only updated eboot.bin / 4K artwork / param.json "
+            f"(mirroring /user/appmeta/{TITLE_ID}) without re-uploading RomFS. "
+            "IMPORTANT: Do NOT use .ffpkg if you want fast 1-click Build & Push Update patches — loose-folder installs update in seconds without re-uploading the full game."
+        ),
         "btn_detect_game": f"Detect {TITLE_ID} on PS5",
         "lbl_detect_none": f"{TITLE_ID} not detected on PS5 yet (connect ftpsrv and click Detect).",
         "lbl_detect_found": f"Installed {TITLE_ID} detected at {{path}} (eboot: {{size}}) — ready for fast update!",
@@ -581,7 +585,7 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "lbl_hud_pos": "Posición Medidor FPS",
         "lbl_framegen": "Generación de Cuadros",
         "chk_pretranslate": "Incluir shader-cache.pack offline (shaders SPIR-V precompilados)",
-        "chk_ffpkg": f"Empaquetar como .ffpkg UFS2 Todo-en-Uno para ShadowMountPlus ({TITLE_ID}.ffpkg — Recomendado)",
+        "chk_ffpkg": f"Empaquetar como .ffpkg UFS2 Todo-en-Uno ({TITLE_ID}.ffpkg — dejar DESMARCADO para updates rápidos de eboot.bin)",
         # Page 2: Layout & Art
         "p2_eyebrow": "IDENTIDAD VISUAL Y ESTRUCTURA",
         "p2_title": "Layout PS5 y Arte de Portada",
@@ -640,7 +644,11 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "shader-cache.pack (omitiendo archivos iguales por SIZE). Las partidas por usuario en saves/user_<uid>/ están protegidas."
         ),
         "card_update_title": f"Autodetectar Juego Instalado ({TITLE_ID}) y Actualización Rápida",
-        "card_update_hint": f"Detecta si {TITLE_ID} ya existe en tu PS5 y envía solo los cambios de eboot.bin / arte 4K / param.json (sincronizando /user/appmeta/{TITLE_ID}) sin resubir el RomFS.",
+        "card_update_hint": (
+            f"Detecta si {TITLE_ID} ya existe en tu PS5 y envía solo los cambios de eboot.bin / arte 4K / param.json "
+            f"(sincronizando /user/appmeta/{TITLE_ID}) sin resubir el RomFS. "
+            "IMPORTANTE: No uses .ffpkg si quieres parchar rápido con 'Compilar y Enviar Update' — la instalación en carpeta suelta actualiza en segundos sin volver a subir todo el juego."
+        ),
         "btn_detect_game": f"Detectar {TITLE_ID} en PS5",
         "lbl_detect_none": f"{TITLE_ID} aún no detectado en el PS5 (conecta ftpsrv y presiona Detectar).",
         "lbl_detect_found": f"{TITLE_ID} instalado detectado en {{path}} (eboot: {{size}}) — ¡listo para actualizar!",
@@ -1622,7 +1630,7 @@ def _build_qt_classes() -> Any:
             self.chk_pretranslate.setChecked(True)
             self.chk_pretranslate.setVisible(False)  # Always enabled by default so users cannot break shader rendering
             self.chk_ffpkg = QCheckBox()
-            self.chk_ffpkg.setChecked(True)
+            self.chk_ffpkg.setChecked(False)
             self.chk_ffpkg.toggled.connect(lambda _v: self._refresh_tree())
 
             c2_lay.addWidget(self.c2_title)
