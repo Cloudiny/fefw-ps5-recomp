@@ -70,13 +70,18 @@ def compile_one(
 
 
 def _resolve_sdk(cli_sdk: Path | None) -> Path:
-    if cli_sdk is not None:
+    if cli_sdk is not None and (cli_sdk.expanduser() / "kit" / "kit.json").is_file():
         return cli_sdk.expanduser().resolve()
     for env_key in ("FEFW_PS5_SDK_SRC", "PS5_SDK_SRC"):
         val = os.environ.get(env_key, "").strip()
-        if val and (Path(val) / "kit" / "kit.json").is_file():
+        if val and (Path(val).expanduser() / "kit" / "kit.json").is_file():
             return Path(val).expanduser().resolve()
-    return SDK_ROOT
+    if (SDK_ROOT / "kit" / "kit.json").is_file():
+        return SDK_ROOT
+    home_kit = Path.home() / "ps5-kit"
+    if (home_kit / "kit" / "kit.json").is_file():
+        return home_kit.resolve()
+    return cli_sdk.expanduser().resolve() if cli_sdk is not None else SDK_ROOT
 
 
 def main() -> int:
