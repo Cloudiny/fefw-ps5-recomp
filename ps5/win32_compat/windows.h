@@ -703,6 +703,22 @@ static inline void OutputDebugStringA(LPCSTR s) { if (s) fputs(s, stderr); }
 static inline BOOL SetThreadPriority(HANDLE h, int prio) { (void)h; (void)prio; return TRUE; }
 static inline DWORD_PTR SetThreadAffinityMask(HANDLE h, DWORD_PTR mask) { (void)h; return mask ? mask : 1; }
 static inline HRESULT SetThreadDescription(HANDLE h, LPCWSTR desc) { (void)h; (void)desc; return 0; }
+/* Thread power throttling - a Windows-only scheduler hint (stops the OS clocking decoder
+   threads down on hybrid/laptop CPUs). No-op on PS5: the kernel manages thread power and
+   the runtime's --wrap pthread hooks already intercept decoder threads. These stubs exist
+   only so the runtime's movie/AV1 decoder (media/movie_vdec.cpp under NXRT_HAVE_DAV1D)
+   compiles on PS5; upstream stays unmodified. */
+#define THREAD_POWER_THROTTLING_CURRENT_VERSION 2u
+#define THREAD_POWER_THROTTLING_EXECUTION_SPEED 0x00000004u
+#define ThreadPowerThrottling 3
+typedef struct _THREAD_POWER_THROTTLING_STATE {
+    DWORD Version;
+    DWORD ControlMask;
+    DWORD StateMask;
+} THREAD_POWER_THROTTLING_STATE;
+static inline BOOL SetThreadInformation(HANDLE h, int infoClass, void* pInfo, DWORD cb) {
+    (void)h; (void)infoClass; (void)pInfo; (void)cb; return TRUE;
+}
 static inline BOOL GetProcessAffinityMask(HANDLE h, DWORD_PTR *pm, DWORD_PTR *sm) {
     (void)h;
     if (pm) *pm = 0xFF;
