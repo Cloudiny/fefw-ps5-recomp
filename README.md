@@ -1,76 +1,120 @@
 # Fire Emblem: Fortune's Weave — PS5 Native Static Recompilation (`fefw-ps5-recomp`)
 
-Native PlayStation 5 (Fat / Slim / Pro) static recompilation port scaffold and builder for ***Fire Emblem: Fortune's Weave*** (Nintendo Switch 2, Title ID `PPSA99206`), powered by the open-source PS5 Homebrew SDK (`ps5-kit`), Vulkan RADV (`NAVI21`), and the upstream C++20 `nxrecomp` / `nxrt` static recompiler ([ObeliskChamber](https://github.com/xinthefreefallxai/ObeliskChamber) / [fefw-recomp](https://github.com/metrist38/fefw-recomp)).
+Native PlayStation 5 (Fat / Slim / Pro) static recompilation port and desktop builder for ***Fire Emblem: Fortune's Weave*** (Nintendo Switch 2, update `v131072`, PS5 Title ID **`PPSA99206`**), powered by the open-source PS5 Homebrew SDK (`ps5-kit`), Mesa RADV Vulkan 1.4 (`NAVI21`), and the upstream C++20 `nxrecomp` / `nxrt` static recompiler ([ObeliskChamber](https://github.com/xinthefreefallxai/ObeliskChamber) / [fefw-recomp](https://github.com/metrist38/fefw-recomp)).
+
+> **Real PS5 Hardware Gameplay (15 min):** [Watch on YouTube](https://youtu.be/cJYg5x87V6c)
+> **Official Hub & Catalog:** [cloudiny.github.io](https://cloudiny.github.io) · **GitHub:** [github.com/Cloudiny](https://github.com/Cloudiny)
 
 > [!IMPORTANT]
-> **Zero copyrighted content included.** This repository contains **no** game files (`exefs/`, `romfs/`), encryption keys, compiled shader caches, or `eboot.bin` binaries. You must supply your own legally dumped copy of the game to build locally.
+> **Zero copyrighted content included.** This repository and its Builder releases contain **no** game files (`exefs/`, `romfs/`, `.nup`), encryption keys, compiled shader caches, or `eboot.bin` binaries. You must supply your own legally dumped, decrypted copy of the game to build locally.
 
 ---
 
-## Architecture Highlights
+## Verified PS5 Hardware Features (`v0.1.0`)
 
-- **Upstream immutable (`third_party/upstream/`):** Upstream C++20 `nxrecomp` + `nxrt` is kept unmodified; PS5 OS shims (`ps5/win32_compat/windows.h`, `ps5/fefw_ps5_va.h`, `ps5/port_mem_ps5.c`, `ps5/port_video_ps5.c`) isolate all PlayStation 5 platform code.
-- **Compact AArch64 `.text` (`38.54 MiB` total):** `main` (`ZBIC`) is `26.27 MiB`; `subsdk0` (`dlss`) and `subsdk1` (`cuda`) are intercepted via HLE (native resolution / AMD FSR 1 / FSR 3.1 on PS5 RDNA2 — CUDA never runs on PS5).
-- **39-bit Guest VA Layout (`W3 [144 GiB, 256 GiB)`):** Every contiguous reservation stays `<= 16 GiB` (PS5 FW 13.59 safe) using CPU-cached Onion DMEM (`PS5_KERNEL_DIRECT_TYPE_CPU = 12`).
-- **Offline Shader Pipeline:** All 15 NintendoWare `.bfsha.zst` archives (`200 BNSH` containers) are precompiled offline via Ampere → SPIR-V lowering into an indexed `shader-cache.pack` (`O(log N)` `pread`).
-- **ShadowMountPlus `.ffpkg` Packaging:** Dynamic UFS2 bytes-per-inode (`compute_dynamic_bpi`) handles the 28 GiB / 252,686-file RomFS cleanly with mandatory `fsck_ufs -nf` verification.
+- **1440p → 4K TAAU Temporal & Native 4K Output:** Renders internally at `2560×1440` and reconstructs cleanly to `3840×2160 @ 60 Hz` HDMI (with optional live FSR 1 EASU+RCAS, NIS spatial upscaling, and Native 4K mode), running at **55–60 FPS** (`16.7 ms`) on real PS5 hardware.
+- **Offline Ampere → SPIR-V Shader Pre-Translation (`12,009` shaders):** The Builder pre-translates the full Switch 2 shader corpus offline on your PC (~29 s) into `shader_cache/spirv.preload.pack` (`NXSPACK1`), eliminating runtime shader-translation stalls on PS5.
+- **Automatic PS5 System Language Detection:** Reads the PS5 console language (`sceSystemServiceParamGetInt`) automatically at startup (Spanish LA/ES, English US/UK, French, German, Italian, Japanese, Korean, Chinese) with an optional override inside the PS5 Menu.
+- **Fire Emblem-Themed PS5 Control Deck (`L1 + R1 + OPTIONS`):** Scoped strictly to PS5 controls (Resolution, 30/60/Uncapped FPS, FSR 1/NIS & Sharpness, Language, FPS HUD Position & Mode, Audio, Exit to PS5 Home).
+- **3-State Adjustable FPS HUD (`L3 + R3`):** Press `L3 + R3` at any time to cycle **Full (`FPS | ms | Res`) → Compact (`FPS`) → Off**, with 5 screen positions configurable in the menu.
+- **Native DualSense On-Screen Keyboard (`swkbd`):** Built-in DualSense QWERTY OSK for character naming and text prompts (no hang on `swkbd` screens).
+- **Per-User Save Game Manager & 1-Click Bug Reporter:** Import/export saves safely and collect sanitized PS5 logs straight into a GitHub Issue bundle from the Builder GUI.
 
 ---
 
-## Install & Configure the PS5 Homebrew SDK (`ps5-kit`)
+## Loose Files vs `.ffpkg` (Recommended for Fast Updates)
+
+> [!TIP]
+> **Leave `.ffpkg` UNCHECKED during active updates!**
+>
+> Because this port is actively receiving fixes and polish, **we strongly recommend installing as Loose Files** (leave *"Package as All-in-One UFS2 `.ffpkg`"* **unchecked** in the Builder):
+> - **Loose Files (`game/fefw.nup` + `eboot.bin`):** When a new update is released, connect your PS5 in the Builder — it **auto-detects `PPSA99206`** and opens the **Fast Update** panel in Section 3 (**Deploy to PS5**). From there you can click **`Build & Push Update (eboot.bin + INI)`** (or **`Send Selected Update to PS5`**) to patch only `eboot.bin` + `ObeliskChamber.ini` in **seconds** without ever re-uploading the 28 GiB RomFS or touching your `saves/`!
+> - **All-in-One `.ffpkg` (ShadowMountPlus):** Creates a single immutable UFS2 image (~29 GiB). Best suited for final archival installs, because updating `eboot.bin` inside an `.ffpkg` requires repacking and re-uploading the entire image.
+
+---
+
+## Controls & Shortcuts on PS5
+
+| Shortcut / Control | Action |
+|---|---|
+| **`L1 + R1 + OPTIONS`** (or `Create + OPTIONS`) | Open / Close **PS5 Control Deck** |
+| **`L3 + R3`** | Cycle **FPS HUD** (`Full` → `Compact` → `Off`) |
+| **`Circle`** | Close PS5 Control Deck / Cancel OSK |
+| **`Cross` / `Square` / `Triangle` / `OPTIONS`** *(in OSK)* | Type / Backspace / Shift / Confirm Name |
+
+---
+
+## Quick Start (Linux AppImage)
+
+### 1. Install the Open-Source PS5 Homebrew SDK (`ps5-kit`)
 
 This project uses exclusively open-source PS5 homebrew toolchains (`ps5-payload-dev/sdk`, `pacbrew-repo`, `mihawk-99/PS5_PayloadSDK`, `PS5_Vulkan`, `PS5_Mesa`, LLVM/Clang). **No proprietary Sony SDK is required or supported.**
 
-### 1. Download & Extract `ps5-kit-v1`
-
-> [!NOTE]
-> Extract **without** `--strip-components=1` — `ps5-kit-v1.tar.zst` contains `kit/`, `tools/`, and `ref/` directly at the archive root.
+Install `ps5-kit` into `~/ps5-kit` (the Builder auto-detects `~/ps5-kit` with zero environment variables required):
 
 ```bash
-mkdir -p ~/ps5-kit
-curl -L -o ps5-kit-v1.tar.zst \
-  https://github.com/Cloudiny/fefw-ps5-recomp/releases/download/ps5-kit-v1/ps5-kit-v1.tar.zst
-curl -L -o ps5-kit-v1.tar.zst.sha256 \
-  https://github.com/Cloudiny/fefw-ps5-recomp/releases/download/ps5-kit-v1/ps5-kit-v1.tar.zst.sha256
-sha256sum -c ps5-kit-v1.tar.zst.sha256
-tar --zstd -xf ps5-kit-v1.tar.zst -C ~/ps5-kit
-ls ~/ps5-kit   # Expected: kit/  ref/  tools/
+# Option A: automatic setup from a git checkout
+python3 scripts/setup_ps5_sdk.py --sdk-src ~/ps5-kit
+
+# Option B: set custom path if extracted elsewhere
+export FEFW_PS5_SDK_SRC=/path/to/ps5-kit
 ```
 
-Expected layout:
+Expected layout in `~/ps5-kit`:
 - `kit/kit.json`
 - `kit/lib/libvulkan_radeon.ps5.a`
 - `kit/sdk/target/lib/libps5platform.a`
 - `tools/bin/{clang, ld.lld, llvm-nm, ps5-native-tool}`
 
-### 2. Configure the SDK Path
-
-Choose any of the three supported methods:
-1. **Desktop Builder GUI:** Click **Browse** in the SDK path selector and choose `~/ps5-kit`.
-2. **Environment Variable:** `export FEFW_PS5_SDK_SRC=~/ps5-kit`
-3. **Git Checkout:** `python3 scripts/setup_ps5_sdk.py --sdk-src ~/ps5-kit`
-
-### 3. Linux Host Dependencies
+### 2. Linux Host Dependencies
 
 - **Arch / CachyOS / SteamOS:** `sudo pacman -S --needed python python-pyqt6 python-pillow python-zstandard dotnet-runtime zstd`
 - **Ubuntu / Debian / Mint:** `sudo apt install python3 python3-pyqt6 python3-pil python3-zstandard dotnet-runtime-8.0 zstd`
 - **Fedora:** `sudo dnf install python3 python3-pyqt6 python3-pillow python3-zstandard dotnet-runtime-8.0 zstd`
 
-Click **Verify Kit** on first launch; it should report `kit.json`, `clang`, `ld.lld`, `ps5-native-tool`, and `libvulkan_radeon.ps5.a` as **OK**.
+### 3. Run the Desktop Builder (`PS5FefwBuilder`)
+
+1. Download **`PS5FefwBuilder-v0.1.0-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases).
+2. Make it executable and launch:
+   ```bash
+   chmod +x PS5FefwBuilder-v0.1.0-linux-x64.AppImage
+   ./PS5FefwBuilder-v0.1.0-linux-x64.AppImage
+   ```
+3. Connect to your PS5 (`ftpsrv` on port `2121`), select your decrypted Switch 2 dump folder (`exefs/` + `romfs/`), optionally choose a Cover image in **Section 2 (PS5 Layout & Art)**, keep **`.ffpkg` unchecked** for fast future updates, and click **Build + Deploy to PS5**.
+4. **Updating later:** Launch the new AppImage, connect your PS5, and click **`Build & Push Update (eboot.bin + INI)`** in Section 3 (make sure the game is closed on PS5 first). Your `saves/` are never touched.
 
 ---
 
-## Windows 10/11 Setup & Usage
+## Building from Source (Clean Clone)
+
+```bash
+git clone https://github.com/Cloudiny/fefw-ps5-recomp.git
+cd fefw-ps5-recomp
+python3 scripts/make_appimage.py
+./out/PS5FefwBuilder-v0.1.0-linux-x64.AppImage
+```
+
+---
+
+## Windows 10/11 Setup (WSL2 Builder)
 
 1. Enable WSL2 in an Administrator PowerShell and reboot:
    ```powershell
    wsl --install --no-distribution
    ```
-2. Download the full offline `PS5FefwBuilder-v<VER>-windows-x64.zip` release archive (includes the private offline WSL2 rootfs and `ps5-kit-v1.tar.zst`) and extract it to a short path such as `C:\PS5FefwBuilder\`.
-3. Launch `PS5FefwBuilder.exe`. On first build/verify, the builder automatically provisions an isolated private WSL2 distro under `%LOCALAPPDATA%` without touching any existing personal WSL distros.
-4. **Troubleshooting:**
+2. Extract the offline `PS5FefwBuilder-v<VER>-windows-x64.zip` (when published) to a short path such as `C:\PS5FefwBuilder\` and run `PS5FefwBuilder.exe`.
+3. **Troubleshooting:**
    - `"The offline WSL filesystem is missing"` → Make sure you extracted the complete offline Windows ZIP (containing `wsl\wsl-rootfs.tar`), not a source-only archive.
-   - `0x80370102` → Enable hardware virtualization (Intel VT-x / AMD-V) in BIOS/UEFI and ensure the Windows *Virtual Machine Platform* feature is enabled.
+   - `0x80370102` → Enable hardware virtualization (Intel VT-x / AMD-V) in BIOS/UEFI and ensure *Virtual Machine Platform* is enabled.
+
+---
+
+## Architecture Highlights
+
+- **Upstream immutable (`third_party/upstream/`):** Upstream C++20 `nxrecomp` + `nxrt` is kept unmodified; PS5 OS shims (`ps5/win32_compat/windows.h`, `ps5/fefw_ps5_va.h`, `ps5/fefw_overlay_ps5.cpp`, `ps5/fefw_platform_ps5.cpp`, `ps5/fefw_stubs_ps5.cpp`) isolate all PlayStation 5 platform code.
+- **39-bit Guest VA Layout & 12 GiB Lazy Demand-Commit DMEM:** Keeps every contiguous reservation within PS5 kernel limits while preserving full Switch 2 virtual address space compatibility.
+- **Monolithic RomFS (`game/fefw.nup`):** Packs all 252,686 loose RomFS files into a single indexed `.nup` archive for fast PS5 I/O and fast FTP transfer.
+- **GPU ASTC→BC7 Transcoding (`[gfx] astc_gpu = on`):** Hardware-verified on PS5 RADV `NAVI21` integrated GPU so all character/UI ASTC textures render crisply at full speed.
 
 ---
 
