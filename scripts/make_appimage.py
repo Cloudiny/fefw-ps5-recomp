@@ -276,21 +276,62 @@ def stage_appdir(
             "(required by bundled nxrecomp lifter). Run from .venv with capstone installed."
         )
 
-    # Bundle zbic (Switch 2 ZBIC NSO decompressor, single .so or package) when installed
+    # Bundle zbic (Switch 2 ZBIC NSO decompressor) for ALL target Python ABIs (3.11-3.14)
+    # so both Linux AppImage (Debian/Ubuntu/Fedora/Arch) and Windows WSL2 (Ubuntu 24.04 cp312)
+    # import zbic cleanly without ABI mismatch (Issue #8).
+    _ZBIC_WHEELS: tuple[tuple[str, str, str], ...] = (
+        (
+            "zbic-1.0.1.post1-cp311-cp311-manylinux2014_x86_64.whl",
+            "03d0b3629d46bf9bc86c089ee85599c7c05debd99d84e633ccdc326345a3b88b",
+            "https://files.pythonhosted.org/packages/32/d3/3f8a6b38c2ca24377c8225cce9cd8c326513fee9087a9a1c789cf4737370/zbic-1.0.1.post1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        ),
+        (
+            "zbic-1.0.1.post1-cp312-cp312-manylinux2014_x86_64.whl",
+            "14e84cd23fc113e1cb9bdf688c00b863f7e16d6975ee4724b327386ead6e92a9",
+            "https://files.pythonhosted.org/packages/6a/15/ad44619668dffbeacf5aae3da9fef1e92f73aa2b6bb0cfea0f436f041346/zbic-1.0.1.post1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        ),
+        (
+            "zbic-1.0.1.post1-cp313-cp313-manylinux2014_x86_64.whl",
+            "24dd63d52523701c630c836402d24f153ae0be1d7f2d03feef54ad9a38a7678e",
+            "https://files.pythonhosted.org/packages/db/51/6268daa52dd50e50c44d26b69bf6888bba7304c8b01d766f45cb039b9bb8/zbic-1.0.1.post1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        ),
+        (
+            "zbic-1.0.1.post1-cp314-cp314-manylinux2014_x86_64.whl",
+            "a7d1110fef7efb9bc8ab370ff32161f33bc54c4a75e5c7b66d003731d667da75",
+            "https://files.pythonhosted.org/packages/5c/1a/40a1a6e2d385e7f9c8ca04ff4d6941d5804393fb1349ba9cfc23dfa64e61/zbic-1.0.1.post1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        ),
+    )
+    pydeps_dir = share_root / "_pydeps"
+    pydeps_dir.mkdir(parents=True, exist_ok=True)
+    zbic_cache = PROJECT_ROOT / "build" / "pydeps-cache" / "zbic"
+    zbic_cache.mkdir(parents=True, exist_ok=True)
+    import urllib.request
+    import zipfile as _zipfile
+
+    for whl_name, expected_sha, whl_url in _ZBIC_WHEELS:
+        whl_path = zbic_cache / whl_name
+        if not whl_path.is_file() or _file_sha256(whl_path) != expected_sha:
+            try:
+                tmp_whl = whl_path.with_suffix(".tmp")
+                urllib.request.urlretrieve(whl_url, tmp_whl)
+                if _file_sha256(tmp_whl) != expected_sha:
+                    tmp_whl.unlink(missing_ok=True)
+                    raise RuntimeError(f"SHA-256 mismatch downloading {whl_name}")
+                tmp_whl.replace(whl_path)
+            except Exception:
+                continue
+        with _zipfile.ZipFile(whl_path) as zf:
+            for member in zf.namelist():
+                if member.startswith("zbic") and member.endswith(".so"):
+                    out_so = pydeps_dir / Path(member).name
+                    out_so.write_bytes(zf.read(member))
+                    out_so.chmod(0o755)
+    # Also include host-installed zbic if not already covered by wheel ABIs
     zbic_spec = importlib.util.find_spec("zbic")
-    if zbic_spec and zbic_spec.submodule_search_locations:
-        cand = Path(next(iter(zbic_spec.submodule_search_locations)))
-        if cand.is_dir():
-            _copy_clean_tree(cand, share_root / "_pydeps" / "zbic")
-    elif zbic_spec and zbic_spec.origin and Path(zbic_spec.origin).is_file():
-        (share_root / "_pydeps").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(Path(zbic_spec.origin), share_root / "_pydeps" / Path(zbic_spec.origin).name)
-    else:
-        for cand in sorted((PROJECT_ROOT / ".venv" / "lib").glob("python*/site-packages/zbic*.so")):
-            if cand.is_file():
-                (share_root / "_pydeps").mkdir(parents=True, exist_ok=True)
-                shutil.copy2(cand, share_root / "_pydeps" / cand.name)
-                break
+    if zbic_spec and zbic_spec.origin and Path(zbic_spec.origin).is_file():
+        dst_so = pydeps_dir / Path(zbic_spec.origin).name
+        if not dst_so.is_file():
+            shutil.copy2(Path(zbic_spec.origin), dst_so)
     (share_root / "docs").mkdir(parents=True, exist_ok=True)
     shutil.copy2(PROJECT_ROOT / "docs" / "ps5_vk_caps.json", share_root / "docs" / "ps5_vk_caps.json")
     variants_tsv = PROJECT_ROOT / "docs" / f"{PORT_SLUG}_shader_variants.tsv"

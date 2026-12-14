@@ -328,10 +328,12 @@ def extract_tree(container, zstd: Zstd, pkg, which: str, out_dir: Path, verify: 
     if entries is None:
         entries = container.package_files(pkg, which)
     total = sum(container.files[i][1] for _, i in entries)
+    total_n = len(entries)
     done = 0
     skipped = 0
     root = out_dir.resolve()
-    for parts, idx in entries:
+    last_log = time.monotonic()
+    for idx_n, (parts, idx) in enumerate(entries, 1):
         dest = (out_dir.joinpath(*parts)).resolve()
         if root not in dest.parents:
             raise NupError(f"refusing path outside output root: {'/'.join(parts)}")
@@ -339,9 +341,17 @@ def extract_tree(container, zstd: Zstd, pkg, which: str, out_dir: Path, verify: 
         if dest.exists() and dest.stat().st_size == size and not (verify and size and _hash_file(dest) != container.files[idx][4]):
             skipped += 1
             done += size
-            continue
-        done += extract_file(container, zstd, idx, dest, verify)
-    return len(entries), total, skipped
+        else:
+            done += extract_file(container, zstd, idx, dest, verify)
+        now = time.monotonic()
+        if idx_n == total_n or (idx_n % 2500) == 0 or (now - last_log) >= 3.0:
+            print(
+                f"[nup_unpack] {which}: {idx_n}/{total_n} files "
+                f"({done / (1024**3):.2f}/{total / (1024**3):.2f} GiB)",
+                flush=True,
+            )
+            last_log = now
+    return total_n, total, skipped
 
 
 def merged_entries(container, packages, which: str):

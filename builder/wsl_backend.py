@@ -208,7 +208,13 @@ def _live_progress(line: str, pct: int) -> tuple[int, str]:
         if total > 0:
             pct = max(pct, min(87, 58 + int(29 * min(done, total) / total)))
     # FEFW Switch 2 pipeline live progress markers
-    if "[exefs]" in line:
+    if "[nup_unpack]" in line:
+        m_u = re.search(r"\[nup_unpack\]\s+romfs:\s+(\d+)/(\d+)\s+files", line)
+        if m_u:
+            done, total = map(int, m_u.groups())
+            if total > 0:
+                pct = max(pct, min(15, 6 + int(9 * min(done, total) / total)))
+    elif "[exefs]" in line:
         pct = max(pct, 18)
     elif "[lift] Lifting main" in line:
         pct = max(pct, 22)
