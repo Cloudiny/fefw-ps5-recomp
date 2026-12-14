@@ -208,6 +208,7 @@ def main() -> int:
         "-I", str(IMGUI_DIR),
         "-I", str(IMGUI_DIR / "backends"),
         "-I", str(ZSTD_DIR),
+        "-I", str(UPSTREAM / "runtime" / "third_party" / "dav1d" / "include"),
         "-include", str(PROJECT_ROOT / "ps5" / "fefw_ps5_compat.h"),
         "-D__PROSPERO__",
         "-DNOMINMAX",
@@ -216,6 +217,7 @@ def main() -> int:
         "-DVK_NO_PROTOTYPES",
         "-DIMGUI_IMPL_VULKAN_USE_VOLK",
         "-DZSTD_DISABLE_ASM",
+        "-DNXRT_HAVE_DAV1D=1",
         "-Os",
         "-mfma",
         "-mcx16",
@@ -359,6 +361,7 @@ def main() -> int:
             *opus_objs,
             *lifted_libs,
             *cxx_libs,
+            str(kit / "lib" / "libdav1d.a"),
         ]
         + stubs
         + [place(a) for a in lk["inputs"]]

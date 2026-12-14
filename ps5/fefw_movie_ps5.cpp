@@ -9,6 +9,12 @@
 #include "nxrt/movie.h"
 #include "nxrt/log.h"
 
+// [ps5-dav1d] ps5-kit ships STOCK dav1d (pthread threading); unlike the upstream patched
+// dav1d (third_party/dav1d/src/win32/thread.c) it does not define the nxrt thread-hook
+// symbol. Define it here so movie_vdec.cpp (built with NXRT_HAVE_DAV1D=1) links; stock
+// dav1d simply never calls the hook, so it decodes AV1 via its own pthreads.
+extern "C" void (*dav1d_nxrt_thread_hook)(int) = nullptr;
+
 namespace nxrt::media {
 namespace {
 
