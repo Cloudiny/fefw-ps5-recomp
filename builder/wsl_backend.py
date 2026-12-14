@@ -207,6 +207,39 @@ def _live_progress(line: str, pct: int) -> tuple[int, str]:
         done, total = (int(v.replace(",", "")) for v in match.groups())
         if total > 0:
             pct = max(pct, min(87, 58 + int(29 * min(done, total) / total)))
+    # FEFW Switch 2 pipeline live progress markers
+    if "[exefs]" in line:
+        pct = max(pct, 18)
+    elif "[lift] Lifting main" in line:
+        pct = max(pct, 22)
+    elif "[lift] Lifting sdk" in line:
+        pct = max(pct, 30)
+    elif "[lift] Lifting subsdk" in line or "[lift] Lifting rtld" in line:
+        pct = max(pct, 34)
+    elif "[lifted]" in line:
+        pct = max(pct, 38)
+    elif "[DONE] All 6 PS5 lifted archives" in line:
+        pct = max(pct, 52)
+    elif "[link] Building signed PS5 FSELF" in line:
+        pct = max(pct, 55)
+    elif "[OK] Built signed FEFW PS5 FSELF" in line:
+        pct = max(pct, 60)
+    elif "[nup]" in line:
+        m_nup = re.search(r"\[nup\]\s+(\d+)/(\d+)\s+files", line)
+        if m_nup:
+            done, total = map(int, m_nup.groups())
+            if total > 0:
+                pct = max(pct, min(78, 62 + int(16 * min(done, total) / total)))
+        elif "[nup] DONE:" in line:
+            pct = max(pct, 79)
+    elif "@progress shaders" in line:
+        m_sh = re.search(r"@progress shaders\s+(\d+)\s+(\d+)", line)
+        if m_sh:
+            done, total = map(int, m_sh.groups())
+            if total > 0:
+                pct = max(pct, min(90, 80 + int(10 * min(done, total) / total)))
+    elif "[shader_pack] DONE:" in line:
+        pct = max(pct, 92)
     return pct, line
 
 

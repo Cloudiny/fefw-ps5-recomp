@@ -239,6 +239,25 @@ def main() -> int:
         rel = str(p.relative_to(rt_src)).replace("\\", "/")
         if rel.startswith("testtools/") or rel in SKIP_RUNTIME_SRC:
             continue
+        if rel == "services/fs_volume.cpp":
+            # PS5 FreeBSD sandbox: std::filesystem::relative() returns "." on save commit
+            # (causing "fs: commit: moving . failed: Invalid argument" and deleting saves).
+            # Stage a PS5-patched copy using lexically_relative() without touching upstream.
+            raw = p.read_text(encoding="utf-8")
+            patched = raw.replace(
+                "stdfs::relative(it->path(), wf, e2)",
+                "it->path().lexically_relative(wf)",
+            ).replace(
+                "stdfs::relative(it->path(), s.work, e2)",
+                "it->path().lexically_relative(s.work)",
+            )
+            if patched == raw or "stdfs::relative(" in patched:
+                raise RuntimeError("Failed to patch stdfs::relative() -> lexically_relative() in fs_volume.cpp")
+            staged_fs = gen_dir / "fs_volume_ps5.cpp"
+            if not staged_fs.is_file() or staged_fs.read_text(encoding="utf-8") != patched:
+                staged_fs.write_text(patched, encoding="utf-8")
+            add(staged_fs, f"rt/{rel}", ["-I", str(p.parent)])
+            continue
         extra = ["-include", "windows.h"] if rel == "gfx/nvn/nvn_gpl.cpp" else []
         add(p, f"rt/{rel}", extra)
 
@@ -282,6 +301,16 @@ def main() -> int:
     for sub in ("common", "compress", "decompress"):
         for p in sorted((ZSTD_DIR / sub).glob("*.c")):
             add(p, f"zstd/{sub}_{p.name}")
+
+    # Invalidate stale runtime .o cache whenever common_flags change (e.g. -DNXRT_HAVE_DAV1D=1)
+    import hashlib as _hashlib
+    obj_root.mkdir(parents=True, exist_ok=True)
+    flags_sig = _hashlib.sha256("\0".join(common_flags).encode("utf-8")).hexdigest()
+    flags_stamp = obj_root / ".flags.sha256"
+    if not flags_stamp.is_file() or flags_stamp.read_text(encoding="ascii", errors="ignore").strip() != flags_sig:
+        for old_o in obj_root.glob("*.o"):
+            old_o.unlink(missing_ok=True)
+        flags_stamp.write_text(flags_sig + "\n", encoding="ascii")
 
     t0 = time.monotonic()
     built = cached = 0
