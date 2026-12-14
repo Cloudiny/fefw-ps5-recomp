@@ -70,6 +70,19 @@ def _download_vma_header(dest: Path, url: str = DEFAULT_VMA_URL) -> None:
     tmp.replace(dest)
 
 
+def _resolve_header_source(name: str, default_path: Path) -> Path:
+    if name in ("vulkan", "vk_video"):
+        candidates: list[Path] = [PROJECT_ROOT / "third_party" / "vulkan-headers" / "include" / name]
+        env_vk = env_get("VULKAN_INCLUDE_DIR")
+        if env_vk:
+            candidates.append(Path(env_vk).expanduser() / name)
+        candidates.extend([Path("/usr/local/include") / name, Path("/usr/include") / name])
+        for cand in candidates:
+            if cand.is_dir():
+                return cand
+    return default_path
+
+
 def stage_ps5_headers(
     out_dir: Path = DEFAULT_OUT_DIR,
     vma_header: Path | None = None,
@@ -81,7 +94,8 @@ def stage_ps5_headers(
         if entry.name not in allowed_top:
             _remove_path(entry)
 
-    for name, src in HOST_SYMLINK_SOURCES.items():
+    for name, default_src in HOST_SYMLINK_SOURCES.items():
+        src = _resolve_header_source(name, default_src)
         if not src.exists():
             raise FileNotFoundError(f"Required host header path does not exist: {src}")
         dst = out_dir / name

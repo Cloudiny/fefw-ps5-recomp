@@ -39,7 +39,7 @@ def test_prepare_private_wsl_image_parameterization() -> None:
     assert "mygame-builder-factory-v1" in setup
     assert "mygame-builder-image-v2" in setup
     assert "default=mygame" in setup
-    assert "v1.4.321" in setup
+    assert "v1.4.363" in setup
 
 
 def test_bundled_sdk_url_and_missing_archive(monkeypatch: pytest.MonkeyPatch) -> None:

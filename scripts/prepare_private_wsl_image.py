@@ -57,8 +57,8 @@ if ! id '{user}' >/dev/null 2>&1; then useradd -m -s /bin/bash '{user}'; fi
 printf '[boot]\\nsystemd=false\\n[automount]\\nenabled=true\\n[user]\\ndefault={user}\\n' > /etc/wsl.conf
 printf '%s\\n' '{user}-builder-image-v2' > /etc/{user}-builder-image
 for tool in gcc g++ tar zstd glslangValidator spirv-val spirv-opt dotnet; do command -v "$tool"; done
-vk_version=v1.4.321
-vk_commit=2cd90f9d20df57eac214c148f3aed885372ddcfe
+vk_version=v1.4.363
+vk_commit=6802bb4733b63ed5efd3adb308a6c885ef180ea1
 vk_checkout=$(mktemp -d /tmp/ps5-vulkan.XXXXXX)
 git clone --depth 1 --branch "$vk_version" https://github.com/KhronosGroup/Vulkan-Headers.git "$vk_checkout"
 [ "$(git -C "$vk_checkout" rev-parse HEAD)" = "$vk_commit" ]
@@ -277,8 +277,8 @@ def main(argv: list[str] | None = None) -> int:
     cmd("wsl.exe", "-d", FACTORY, "-u", WSL_USER, "--cd", "/", "--exec", "/usr/bin/python3", "-c",
         'from PIL import Image; from backports import zstd; print("Unprivileged Python OK")')
     packages = (cmd("wsl.exe", "-d", FACTORY, "-u", "root", "--cd", "/", "--exec", "dpkg-query", "-W", capture=True) or "")
-    packages += "\n# Additional non-APT dependency: Khronos Vulkan-Headers v1.4.321"
-    packages += "\n# Commit: 2cd90f9d20df57eac214c148f3aed885372ddcfe"
+    packages += "\n# Additional non-APT dependency: Khronos Vulkan-Headers v1.4.363"
+    packages += "\n# Commit: 6802bb4733b63ed5efd3adb308a6c885ef180ea1"
     (work / "factory-packages.txt").write_text(packages + "\n", encoding="utf-8")
     cmd("wsl.exe", "-d", FACTORY, "-u", "root", "--cd", "/", "--exec", "/bin/sh", "-c",
         f"truncate -s 0 /etc/machine-id; rm -f /etc/hostname /etc/hosts /etc/resolv.conf; rm -f /root/.bash_history /home/{WSL_USER}/.bash_history")

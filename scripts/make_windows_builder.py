@@ -17,6 +17,7 @@ import re
 import shutil
 import struct
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import zipfile
@@ -26,7 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from builder import APP_NAME, APP_TITLE, PORT_SLUG, __version__, bundled_sdk  # noqa: E402
+from builder import APP_NAME, APP_TITLE, PORT_SLUG, XLATE_BIN_NAME, __version__, bundled_sdk  # noqa: E402
+from builder.wsl_backend import MARKER as EXPECTED_ROOTFS_MARKER, MARKER_PATH as EXPECTED_ROOTFS_MARKER_PATH  # noqa: E402
 from scripts.make_appimage import _file_sha256, stage_appdir  # noqa: E402
 
 APP_DISPLAY = f"PS5 {APP_TITLE} Builder"
@@ -227,6 +229,43 @@ def write_launcher(folder: Path, distlib: zipfile.ZipFile, icon_path: Path) -> N
     (folder / "distlib-LICENSE.txt").write_bytes(distlib.read(license_path))
 
 
+def _verify_rootfs_marker(
+    rootfs: Path,
+    *,
+    marker_path: str = EXPECTED_ROOTFS_MARKER_PATH,
+    expected_marker: str = EXPECTED_ROOTFS_MARKER,
+) -> str:
+    """Verify the private WSL2 rootfs tar carries this port's exact builder-image marker (Rule §18.9)."""
+    rel = marker_path.lstrip("/")
+    marker_found = ""
+    try:
+        with tarfile.open(rootfs, "r:*") as tf:
+            for cand in (rel, f"./{rel}"):
+                try:
+                    member = tf.getmember(cand)
+                    extracted = tf.extractfile(member)
+                    if extracted is not None:
+                        marker_found = extracted.read().decode("utf-8", errors="replace").strip()
+                        break
+                except KeyError:
+                    continue
+    except tarfile.TarError as exc:
+        raise ValueError(f"Private WSL rootfs is not a valid tar archive: {exc}") from exc
+    if marker_found != expected_marker:
+        raise ValueError(
+            f"Private WSL rootfs missing expected {marker_path} "
+            f"({expected_marker!r}, got {marker_found!r})."
+        )
+    return marker_found
+
+
+def _copy_isolated_headers(src: Path, dst: Path) -> None:
+    """Copy staged PS5 headers dereferencing symlinks so Windows ZIPs stay 100% self-contained."""
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst, symlinks=False, copy_function=shutil.copyfile)
+
+
 def build(
     cache: Path,
     output: Path,
@@ -244,6 +283,7 @@ def build(
         digest = rootfs_sha256.read_text(encoding="ascii").split()[0].lower()
         if len(digest) != 64 or _file_sha256(rootfs) != digest:
             raise ValueError("Private WSL rootfs SHA-256 mismatch.")
+        _verify_rootfs_marker(rootfs)
         if not package_manifest.is_file() or not package_manifest.stat().st_size:
             raise ValueError("Missing installed-package manifest.")
         if sdk_archive is None:
@@ -268,10 +308,25 @@ def build(
             bundle_xlate=False,
         )
         icon_path = _resolve_icon_path(appdir)
-        (appdir / "usr" / "share" / f"{PORT_SLUG}-ps5-recomp").rename(folder / "project")
+        project = folder / "project"
+        (appdir / "usr" / "share" / f"{PORT_SLUG}-ps5-recomp").rename(project)
+        # Stage dereferenced PS5 headers (opus, zstd, lz4, vulkan, vma) and host xlate tools
+        # into project/kit_bundle/ so private WSL2 builds work 100% offline (Rule §18.9).
+        headers_src = ROOT / "build" / "ps5-headers"
+        if headers_src.is_dir():
+            _copy_isolated_headers(headers_src, project / "kit_bundle" / "ps5-headers")
+        xlate_src = ROOT / "build" / "xlate"
+        if (xlate_src / XLATE_BIN_NAME).is_file():
+            xlate_dst = project / "kit_bundle" / "xlate"
+            xlate_dst.mkdir(parents=True, exist_ok=True)
+            for name in (XLATE_BIN_NAME, f"{XLATE_BIN_NAME}.id", "ps5_shader_prep", f"{PORT_SLUG}_ps5_shader_prep"):
+                src_f = xlate_src / name
+                if src_f.is_file():
+                    shutil.copyfile(src_f, xlate_dst / name)
+                    if not name.endswith(".id"):
+                        (xlate_dst / name).chmod(0o755)
         if rootfs is not None:
             assert digest is not None and sdk_archive is not None
-            project = folder / "project"
             offline_doc = ROOT / "docs" / "windows-offline-release.md"
             if offline_doc.is_file():
                 (project / "docs").mkdir(parents=True, exist_ok=True)
