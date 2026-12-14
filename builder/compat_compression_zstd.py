@@ -14,9 +14,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import zstandard
+try:
+    from backports import zstd as _bp_zstd  # type: ignore[import-not-found]
+except ImportError:
+    _bp_zstd = None
 
-ZstdError = zstandard.ZstdError
+try:
+    import zstandard  # type: ignore[import-not-found]
+except ImportError:
+    zstandard = None  # type: ignore[assignment]
+
+if _bp_zstd is None and zstandard is None:
+    raise ImportError("compression.zstd compat shim requires either backports.zstd or zstandard")
+
+ZstdError = _bp_zstd.ZstdError if _bp_zstd is not None else zstandard.ZstdError
 
 
 @dataclass(frozen=True)
@@ -187,6 +198,18 @@ class ZstdFile:
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         self.close()
+
+
+if _bp_zstd is not None:
+    # Delegate directly to backports.zstd (native PEP 784 API in Ubuntu 24.04 WSL2 rootfs)
+    FrameInfo = _bp_zstd.FrameInfo  # type: ignore[misc]
+    ZstdDict = _bp_zstd.ZstdDict  # type: ignore[misc]
+    ZstdDecompressor = _bp_zstd.ZstdDecompressor  # type: ignore[misc]
+    ZstdCompressor = _bp_zstd.ZstdCompressor  # type: ignore[misc]
+    ZstdFile = _bp_zstd.ZstdFile  # type: ignore[misc]
+    get_frame_info = _bp_zstd.get_frame_info  # type: ignore[assignment]
+    compress = _bp_zstd.compress  # type: ignore[assignment]
+    decompress = _bp_zstd.decompress  # type: ignore[assignment]
 
 
 __all__ = [

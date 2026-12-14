@@ -332,6 +332,53 @@ def stage_appdir(
         dst_so = pydeps_dir / Path(zbic_spec.origin).name
         if not dst_so.is_file():
             shutil.copy2(Path(zbic_spec.origin), dst_so)
+
+    # Bundle lz4 (NSO segment & shader archive decompression: nxrecomp/nso.py + extract_corpus.py)
+    # for ALL target Python ABIs (3.11-3.14) so Windows WSL2 (cp312) and all Linux distros work offline (Issue #9).
+    _LZ4_WHEELS: tuple[tuple[str, str, str], ...] = (
+        (
+            "lz4-4.4.5-cp311-cp311-manylinux2014_x86_64.whl",
+            "75419bb1a559af00250b8f1360d508444e80ed4b26d9d40ec5b09fe7875cb989",
+            "https://files.pythonhosted.org/packages/25/3b/b55cb577aa148ed4e383e9700c36f70b651cd434e1c07568f0a86c9d5fbb/lz4-4.4.5-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        ),
+        (
+            "lz4-4.4.5-cp312-cp312-manylinux2014_x86_64.whl",
+            "24092635f47538b392c4eaeff14c7270d2c8e806bf4be2a6446a378591c5e69e",
+            "https://files.pythonhosted.org/packages/55/d9/e3867222474f6c1b76e89f3bd914595af69f55bf2c1866e984c548afdc15/lz4-4.4.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        ),
+        (
+            "lz4-4.4.5-cp313-cp313-manylinux2014_x86_64.whl",
+            "451039b609b9a88a934800b5fc6ee401c89ad9c175abf2f4d9f8b2e4ef1afc64",
+            "https://files.pythonhosted.org/packages/d2/fb/ba9256c48266a09012ed1d9b0253b9aa4fe9cdff094f8febf5b26a4aa2a2/lz4-4.4.5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        ),
+        (
+            "lz4-4.4.5-cp314-cp314-manylinux2014_x86_64.whl",
+            "0bba042ec5a61fa77c7e380351a61cb768277801240249841defd2ff0a10742f",
+            "https://files.pythonhosted.org/packages/f1/01/d52c7b11eaa286d49dae619c0eec4aabc0bf3cda7a7467eb77c62c4471f3/lz4-4.4.5-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+        ),
+    )
+    lz4_cache = PROJECT_ROOT / "build" / "pydeps-cache" / "lz4"
+    lz4_cache.mkdir(parents=True, exist_ok=True)
+    for whl_name, expected_sha, whl_url in _LZ4_WHEELS:
+        whl_path = lz4_cache / whl_name
+        if not whl_path.is_file() or _file_sha256(whl_path) != expected_sha:
+            try:
+                tmp_whl = whl_path.with_suffix(".tmp")
+                urllib.request.urlretrieve(whl_url, tmp_whl)
+                if _file_sha256(tmp_whl) != expected_sha:
+                    tmp_whl.unlink(missing_ok=True)
+                    raise RuntimeError(f"SHA-256 mismatch downloading {whl_name}")
+                tmp_whl.replace(whl_path)
+            except Exception:
+                continue
+        with _zipfile.ZipFile(whl_path) as zf:
+            for member in zf.namelist():
+                if member.startswith("lz4/") and not member.endswith("/"):
+                    out_f = pydeps_dir / member
+                    out_f.parent.mkdir(parents=True, exist_ok=True)
+                    out_f.write_bytes(zf.read(member))
+                    if member.endswith(".so"):
+                        out_f.chmod(0o755)
     (share_root / "docs").mkdir(parents=True, exist_ok=True)
     shutil.copy2(PROJECT_ROOT / "docs" / "ps5_vk_caps.json", share_root / "docs" / "ps5_vk_caps.json")
     variants_tsv = PROJECT_ROOT / "docs" / f"{PORT_SLUG}_shader_variants.tsv"
