@@ -157,6 +157,23 @@ def resolve_sdk_dir() -> Path:
     return SDK_DIR
 
 
+def _require_valid_sdk(sdk_dir: Path) -> None:
+    """Fail fast before extracting or lifting if ps5-kit is missing or incomplete."""
+    if _is_valid_sdk(sdk_dir):
+        return
+    raise FileNotFoundError(
+        f"PS5 Homebrew SDK (ps5-kit) not found or incomplete at: {sdk_dir}\n"
+        "Missing required toolchain files (kit/kit.json and tools/bin/clang).\n\n"
+        "Install the open-source ps5-kit-v1 into ~/ps5-kit (auto-detected by PS5FefwBuilder):\n"
+        "  mkdir -p ~/ps5-kit\n"
+        "  curl -L -o ps5-kit-v1.tar.zst \\\n"
+        "    https://github.com/Cloudiny/fefw-ps5-recomp/releases/download/ps5-kit-v1/ps5-kit-v1.tar.zst\n"
+        "  echo '57f1c2a98b915eae28435387452bb91979a6b14847ffc9cc42a94903a4596081  ps5-kit-v1.tar.zst' | sha256sum -c -\n"
+        "  tar --zstd -xf ps5-kit-v1.tar.zst -C ~/ps5-kit\n\n"
+        "Or set FEFW_PS5_SDK_SRC=/path/to/ps5-kit before launching the builder."
+    )
+
+
 def resolve_upstream_root() -> Path:
     """Resolve upstream PC recomp repo via env var, bundled third_party/upstream, or sibling path."""
     env_upstream = env_get("UPSTREAM_SRC")
@@ -196,8 +213,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "layout_header": f"PS5 Target Layout ({TITLE_ID}):",
         "need_game_dir": f"ERROR: --game-dir (or {ENV_PREFIX}_GAME_DIR env var) is required for --build.",
         "need_sdk_env": (
-            f"ERROR: Valid PS5 SDK not found at {{path}}. "
-            f"Set {ENV_PREFIX}_PS5_SDK_SRC=/path/to/ps5-sdk before running --build."
+            f"ERROR: Valid PS5 SDK (ps5-kit) not found at {{path}}.\n"
+            "Download & extract ps5-kit-v1 into ~/ps5-kit (auto-detected) from:\n"
+            "  https://github.com/Cloudiny/fefw-ps5-recomp/releases/tag/ps5-kit-v1\n"
+            f"Or set {ENV_PREFIX}_PS5_SDK_SRC=/path/to/ps5-kit before running --build."
         ),
         "need_upstream_env": (
             f"ERROR: Valid upstream {UPSTREAM_REPO_NAME} repo not found at {{path}}. "
@@ -567,6 +586,7 @@ def _run_fefw_switch2_pipeline(
         if log_cb is not None:
             log_cb(msg)
 
+    _require_valid_sdk(sdk_dir)
     worker_jobs = str(jobs or max(1, (os.cpu_count() or 4) - 2))
     exefs_src, romfs_src = _locate_switch2_exefs_romfs(game_dir, require_romfs=not eboot_only)
     upstream = PROJECT_ROOT / "third_party" / "upstream"
@@ -877,6 +897,7 @@ def run_build_pipeline(
     )
     upstream_root = resolve_upstream_root()
     sdk_dir = resolve_sdk_dir()
+    _require_valid_sdk(sdk_dir)
 
     env = os.environ.copy()
     env[f"{ENV_PREFIX}_PS5_SDK_SRC"] = str(sdk_dir)

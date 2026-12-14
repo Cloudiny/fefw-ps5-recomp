@@ -50,13 +50,27 @@ Native PlayStation 5 (Fat / Slim / Pro) static recompilation port and desktop bu
 
 This project uses exclusively open-source PS5 homebrew toolchains (`ps5-payload-dev/sdk`, `pacbrew-repo`, `mihawk-99/PS5_PayloadSDK`, `PS5_Vulkan`, `PS5_Mesa`, LLVM/Clang). **No proprietary Sony SDK is required or supported.**
 
-Install `ps5-kit` into `~/ps5-kit` (the Builder auto-detects `~/ps5-kit` with zero environment variables required):
+Download and extract **`ps5-kit-v1`** into `~/ps5-kit` (the Linux AppImage auto-detects `~/ps5-kit` with zero environment variables required):
+
+> [!NOTE]
+> Extract **without** `--strip-components=1` — `ps5-kit-v1.tar.zst` contains `kit/`, `tools/`, and `ref/` directly at the archive root.
 
 ```bash
-# Option A: automatic setup from a git checkout
-python3 scripts/setup_ps5_sdk.py --sdk-src ~/ps5-kit
+mkdir -p ~/ps5-kit
+curl -L -o ps5-kit-v1.tar.zst \
+  https://github.com/Cloudiny/fefw-ps5-recomp/releases/download/ps5-kit-v1/ps5-kit-v1.tar.zst
+curl -L -o ps5-kit-v1.tar.zst.sha256 \
+  https://github.com/Cloudiny/fefw-ps5-recomp/releases/download/ps5-kit-v1/ps5-kit-v1.tar.zst.sha256
+sha256sum -c ps5-kit-v1.tar.zst.sha256
+tar --zstd -xf ps5-kit-v1.tar.zst -C ~/ps5-kit
+ls ~/ps5-kit   # Expected: kit/  ref/  tools/
+```
 
-# Option B: set custom path if extracted elsewhere
+Alternatively, from a git checkout you can auto-download & verify it with:
+
+```bash
+python3 scripts/setup_ps5_sdk.py --download
+# Or point to a custom extraction path:
 export FEFW_PS5_SDK_SRC=/path/to/ps5-kit
 ```
 
