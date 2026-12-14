@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import traceback
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -249,4 +250,9 @@ if __name__ == "__main__":
         result = dispatch(sys.argv[1], json.loads(sys.stdin.readline()))
         print(RESULT + json.dumps(result), flush=True)
     except Exception as exc:
-        sys.exit(str(exc))
+        tb_lines = [ln for ln in traceback.format_exc().strip().splitlines() if ln.strip()]
+        tail_tb = "\n".join(tb_lines[-8:])
+        print(f"[err] {type(exc).__name__}: {exc}", flush=True)
+        if tail_tb:
+            print(tail_tb, flush=True)
+        sys.exit(1)

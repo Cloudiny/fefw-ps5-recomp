@@ -225,6 +225,12 @@ def resolve_game_source(
     if suffix in NUP_SUFFIXES:
         _log(f"Extracting Switch 2 container ({src.name}) -> {extract_root} ...")
         unpack_container(src, extract_root, select="latest", pack=False, verify=True)
+        if locate_extracted_dump(extract_root) is None:
+            raise FileNotFoundError(
+                f"Container '{src.name}' extracted cleanly but contains no exefs/ (main + main.npdm). "
+                "If this is a RomFS-only .nup (e.g. game/fefw.nup), select your full decrypted Switch 2 dump "
+                "(.nup/.nx containing exefs/ + romfs/) or the extracted game folder instead."
+            )
     elif suffix in ENCRYPTED_SWITCH_SUFFIXES:
         resolved_keys = _default_keys_path(keys_path)
         if resolved_keys is None:

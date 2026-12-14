@@ -211,7 +211,7 @@ def safe_name(name: str) -> str:
 
 
 class Zstd:
-    """Streaming zstd decompressor using Python 3.14 `compression.zstd`, `zstandard`, or `zstd` CLI."""
+    """Streaming zstd decompressor using Python 3.14 `compression.zstd`, `backports.zstd`, `zstandard`, or `zstd` CLI."""
 
     def __init__(self) -> None:
         self.kind: str | None = None
@@ -224,19 +224,25 @@ class Zstd:
             self.kind = "compression.zstd"
         except ImportError:
             try:
-                import zstandard as _z
+                from backports import zstd as _z
 
                 self._mod = _z
-                self.kind = "zstandard"
+                self.kind = "backports.zstd"
             except ImportError:
-                self.exe = shutil.which("zstd")
-                if self.exe:
-                    self.kind = "zstd program"
+                try:
+                    import zstandard as _z
+
+                    self._mod = _z
+                    self.kind = "zstandard"
+                except ImportError:
+                    self.exe = shutil.which("zstd")
+                    if self.exe:
+                        self.kind = "zstd program"
 
     def stream(self, src, nbytes: int):
         if self.kind is None:
             raise NupError(
-                "zstd compressed member requires Python 3.14 (compression.zstd), zstandard package, or zstd CLI"
+                "zstd compressed member requires Python 3.14 (compression.zstd), backports.zstd, zstandard, or zstd CLI"
             )
         if self.kind == "zstd program":
             raw = src.read(nbytes)
@@ -247,7 +253,11 @@ class Zstd:
                 raise NupError("zstd failed: " + proc.stderr.decode(errors="replace").strip())
             yield proc.stdout
             return
-        dec = self._mod.ZstdDecompressor() if self.kind == "compression.zstd" else self._mod.ZstdDecompressor().decompressobj()
+        dec = (
+            self._mod.ZstdDecompressor()
+            if self.kind in ("compression.zstd", "backports.zstd")
+            else self._mod.ZstdDecompressor().decompressobj()
+        )
         left = nbytes
         while left:
             chunk = src.read(min(CHUNK, left))
