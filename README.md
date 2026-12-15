@@ -96,11 +96,11 @@ Expected layout in `~/ps5-kit`:
 
 ### 3. Run the Desktop Builder (`PS5FefwBuilder`)
 
-1. Download **`PS5FefwBuilder-v0.1.8-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases) (or launch directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** on Windows 10/11 & Linux).
+1. Download **`PS5FefwBuilder-v0.1.9-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases) (or launch directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** on Windows 10/11 & Linux).
 2. Make it executable and launch:
    ```bash
-   chmod +x PS5FefwBuilder-v0.1.8-linux-x64.AppImage
-   ./PS5FefwBuilder-v0.1.8-linux-x64.AppImage
+   chmod +x PS5FefwBuilder-v0.1.9-linux-x64.AppImage
+   ./PS5FefwBuilder-v0.1.9-linux-x64.AppImage
    ```
 3. **Recommended (FTP Deploy):** Connect to your PS5 (`ftpsrv` on port `2121`), select your decrypted Switch 2 dump folder (`exefs/` + `romfs/`), optionally choose a Cover image in **Section 2 (PS5 Layout & Art)**, keep **`.ffpkg` unchecked** for fast future updates, and click **Build + Deploy to PS5**.
 4. **Manual USB / ShadowMount Copy (`v0.1.6+`):** The output folder `out/PPSA99206-vulkan/` contains zero build intermediates or symlinks (build intermediates live in the sibling `.work-PPSA99206/` folder). You can copy `PPSA99206-vulkan/` cleanly to USB and mount it with ShadowMount — `eboot.bin` automatically detects `/app0/game/fefw.nup` and stores writable `saves/`, `logs/`, and `ObeliskChamber.ini` under `/data/fefw-ps5/`.

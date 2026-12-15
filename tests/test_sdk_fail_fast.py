@@ -324,3 +324,80 @@ def test_runtime_ini_and_mods_support(tmp_path: Path) -> None:
     assert "mods = " in stubs_cpp
     wsl_py = (repo / "builder" / "wsl_entry.py").read_text(encoding="utf-8")
     assert 'title_dir / "shader_cache"' in wsl_py
+
+
+def test_ps5_win32_utf8_paths_and_ptbr_lang(tmp_path: Path) -> None:
+    """Issue #14 (v0.1.9): non-ASCII mod paths (e.g. Tradução PT-BR) + PS5 pt-BR language ID 17."""
+    import re
+    import shutil
+    import subprocess
+
+    repo = Path(__file__).resolve().parents[1]
+    win_h = (repo / "ps5" / "win32_compat" / "windows.h").read_text(encoding="utf-8")
+    assert "case 17: return 0x0416u;" in win_h
+    assert "case 22: return 0x0c0cu;" in win_h
+    overlay_cpp = (repo / "ps5" / "fefw_overlay_ps5.cpp").read_text(encoding="utf-8")
+    assert '"pt-BR"' in overlay_cpp
+
+    m = re.search(
+        r"(static inline size_t _w32_utf8_decode_one\(.*?static inline void _w32_wide_to_norm\(.*?\n\})",
+        win_h,
+        re.DOTALL,
+    )
+    assert m is not None, "UTF-8/wide helpers missing from ps5/win32_compat/windows.h"
+
+    gxx = shutil.which("g++") or shutil.which("clang++")
+    assert gxx
+
+    harness = tmp_path / "test_w32_utf8.cpp"
+    harness.write_text(
+        """#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+typedef WCHAR_TYPE WCHAR;
+typedef WCHAR *LPWSTR;
+typedef const WCHAR *LPCWSTR;
+typedef const char *LPCSTR;
+"""
+        + m.group(1)
+        + r"""
+int main() {
+    const std::string orig = "\\\\?\\/mnt/ext1/fefw-ps5/mods/Tradu\xC3\xA7\xC3\xA3o PT-BR/RomFS/\xE4\xBC\x8A\xE4\xBF\xAE.bin";
+    const std::string expected = "/mnt/ext1/fefw-ps5/mods/Tradu\xC3\xA7\xC3\xA3o PT-BR/RomFS/\xE4\xBC\x8A\xE4\xBF\xAE.bin";
+
+    size_t wneed = _w32_utf8_to_wide_core(orig.c_str(), orig.size() + 1, nullptr, 0);
+    std::vector<WCHAR> wbuf(wneed, 0);
+    size_t wgot = _w32_utf8_to_wide_core(orig.c_str(), orig.size() + 1, wbuf.data(), wbuf.size());
+    assert(wgot == wneed);
+
+    char norm[1024];
+    _w32_wide_to_norm(wbuf.data(), norm, sizeof(norm));
+    assert(expected == std::string(norm));
+
+    // Surrogate-pair emoji round-trip (crucial when sizeof(WCHAR)==2 on PS5)
+    const std::string emo = "/mods/\xF0\x9F\x87\xA7\xF0\x9F\x87\xB7/romfs";
+    size_t ew = _w32_utf8_to_wide_core(emo.c_str(), emo.size() + 1, nullptr, 0);
+    std::vector<WCHAR> ewbuf(ew, 0);
+    _w32_utf8_to_wide_core(emo.c_str(), emo.size() + 1, ewbuf.data(), ewbuf.size());
+    if (sizeof(WCHAR) == 2) assert(ew == 17); // 2 emojis * 2 UTF-16 units + 12 ASCII + NUL
+    _w32_wide_to_norm(ewbuf.data(), norm, sizeof(norm));
+    assert(emo == std::string(norm));
+    return 0;
+}
+""",
+        encoding="utf-8",
+    )
+    # Test BOTH 4-byte UTF-32 WCHAR and 2-byte UTF-16LE PS5 WCHAR!
+    for label, wtype in (("utf32", "uint32_t"), ("utf16_ps5", "uint16_t")):
+        out_bin = tmp_path / f"test_w32_{label}"
+        res = subprocess.run(
+            [gxx, "-std=c++20", f"-DWCHAR_TYPE={wtype}", str(harness), "-o", str(out_bin)],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, f"Compile ({label}) failed: {res.stderr}"
+        run_res = subprocess.run([str(out_bin)], capture_output=True, text=True)
+        assert run_res.returncode == 0, f"Run ({label}) failed: {run_res.stderr}"

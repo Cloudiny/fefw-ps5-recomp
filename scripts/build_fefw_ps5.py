@@ -398,13 +398,17 @@ def main() -> int:
         for p in sorted((ZSTD_DIR / sub).glob("*.c")):
             add(p, f"zstd/{sub}_{p.name}")
 
-    # Invalidate stale runtime .o cache whenever common_flags change (e.g. -DNXRT_HAVE_DAV1D=1)
+    # Invalidate stale runtime .o cache whenever common_flags or PS5 shim headers change
     import hashlib as _hashlib
     obj_root.mkdir(parents=True, exist_ok=True)
-    flags_sig = _hashlib.sha256("\0".join(common_flags).encode("utf-8")).hexdigest()
+    sig_h = _hashlib.sha256("\0".join(common_flags).encode("utf-8"))
+    for hdr in sorted(PS5_DIR.rglob("*.h")):
+        sig_h.update(hdr.relative_to(PS5_DIR).as_posix().encode("utf-8"))
+        sig_h.update(hdr.read_bytes())
+    flags_sig = sig_h.hexdigest()
     flags_stamp = obj_root / ".flags.sha256"
     if not flags_stamp.is_file() or flags_stamp.read_text(encoding="ascii", errors="ignore").strip() != flags_sig:
-        for old_o in obj_root.glob("*.o"):
+        for old_o in obj_root.rglob("*.o"):
             old_o.unlink(missing_ok=True)
         flags_stamp.write_text(flags_sig + "\n", encoding="ascii")
 

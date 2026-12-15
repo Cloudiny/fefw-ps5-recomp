@@ -470,10 +470,12 @@ struct Overlay::Impl {
                 (void)config_write("upscale", "sharpness", sb);
             }
 
-            static constexpr const char *kLangLabels[12] = {
+            static constexpr const char *kLangLabels[14] = {
                 "Auto (PS5 System)",
                 "Espanol (Latinoamerica)",
                 "Espanol (Espana)",
+                "Portugues (Brasil)",
+                "Portugues (Portugal)",
                 "English (US)",
                 "English (UK)",
                 "Francais",
@@ -484,11 +486,11 @@ struct Overlay::Impl {
                 "Chinese Simplified (zh-Hans)",
                 "Chinese Traditional (zh-Hant)",
             };
-            static constexpr const char *kLangKeys[12] = {
-                "", "es-419", "es", "en-US", "en-GB", "fr", "de", "it", "ja", "ko", "zh-Hans", "zh-Hant",
+            static constexpr const char *kLangKeys[14] = {
+                "", "es-419", "es", "pt-BR", "pt", "en-US", "en-GB", "fr", "de", "it", "ja", "ko", "zh-Hans", "zh-Hant",
             };
-            if (ImGui::Combo("Language (Restart)", &lang_idx, kLangLabels, 12)) {
-                (void)config_write("system", "language", kLangKeys[std::clamp(lang_idx, 0, 11)]);
+            if (ImGui::Combo("Language (Restart)", &lang_idx, kLangLabels, 14)) {
+                (void)config_write("system", "language", kLangKeys[std::clamp(lang_idx, 0, 13)]);
                 status_msg = "Language saved to ObeliskChamber.ini (applies on restart).";
             }
 
@@ -568,12 +570,12 @@ std::unique_ptr<Overlay> Overlay::create(const Context &ctx, std::string *error)
         else if (um == "nis") s.upscale_idx = 2;
         else s.upscale_idx = 0;
         s.sharp_pct = static_cast<int>(std::clamp(config_get_double("upscale", "sharpness", 0.8), 0.0, 1.0) * 100.0 + 0.5);
-        static constexpr const char *kInitLangKeys[12] = {
-            "", "es-419", "es", "en-US", "en-GB", "fr", "de", "it", "ja", "ko", "zh-Hans", "zh-Hant",
+        static constexpr const char *kInitLangKeys[14] = {
+            "", "es-419", "es", "pt-BR", "pt", "en-US", "en-GB", "fr", "de", "it", "ja", "ko", "zh-Hans", "zh-Hant",
         };
         const std::string cur_lang = config_get_str("system", "language", "");
         s.lang_idx = 0;
-        for (int li = 1; li < 12; ++li) {
+        for (int li = 1; li < 14; ++li) {
             if (cur_lang == kInitLangKeys[li]) { s.lang_idx = li; break; }
         }
     }

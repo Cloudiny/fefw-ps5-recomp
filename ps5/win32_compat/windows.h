@@ -739,17 +739,110 @@ static inline void _w32_norm_path(const char *in, char *out, size_t cap) {
     }
     out[i] = '\0';
 }
+static inline size_t _w32_utf8_decode_one(const unsigned char *s, size_t len, uint32_t *out_cp) {
+    if (len == 0) { *out_cp = 0; return 0; }
+    unsigned char b0 = s[0];
+    if (b0 < 0x80u) { *out_cp = b0; return 1; }
+    if ((b0 & 0xE0u) == 0xC0u && len >= 2 && (s[1] & 0xC0u) == 0x80u) {
+        uint32_t cp = ((uint32_t)(b0 & 0x1Fu) << 6) | (uint32_t)(s[1] & 0x3Fu);
+        if (cp >= 0x80u) { *out_cp = cp; return 2; }
+    } else if ((b0 & 0xF0u) == 0xE0u && len >= 3 && (s[1] & 0xC0u) == 0x80u && (s[2] & 0xC0u) == 0x80u) {
+        uint32_t cp = ((uint32_t)(b0 & 0x0Fu) << 12) | ((uint32_t)(s[1] & 0x3Fu) << 6) | (uint32_t)(s[2] & 0x3Fu);
+        if (cp >= 0x800u && !(cp >= 0xD800u && cp <= 0xDFFFu)) { *out_cp = cp; return 3; }
+    } else if ((b0 & 0xF8u) == 0xF0u && len >= 4 && (s[1] & 0xC0u) == 0x80u && (s[2] & 0xC0u) == 0x80u && (s[3] & 0xC0u) == 0x80u) {
+        uint32_t cp = ((uint32_t)(b0 & 0x07u) << 18) | ((uint32_t)(s[1] & 0x3Fu) << 12) | ((uint32_t)(s[2] & 0x3Fu) << 6) | (uint32_t)(s[3] & 0x3Fu);
+        if (cp >= 0x10000u && cp <= 0x10FFFFu) { *out_cp = cp; return 4; }
+    }
+    *out_cp = 0xFFFDu;
+    return 1;
+}
+static inline size_t _w32_utf8_encode_one(uint32_t cp, char *dst, size_t rem) {
+    if (cp < 0x80u) {
+        if (dst && rem >= 1) dst[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800u) {
+        if (dst && rem >= 2) {
+            dst[0] = (char)(0xC0u | (cp >> 6));
+            dst[1] = (char)(0x80u | (cp & 0x3Fu));
+        }
+        return 2;
+    }
+    if (cp < 0x10000u) {
+        if (dst && rem >= 3) {
+            dst[0] = (char)(0xE0u | (cp >> 12));
+            dst[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+            dst[2] = (char)(0x80u | (cp & 0x3Fu));
+        }
+        return 3;
+    }
+    if (cp <= 0x10FFFFu) {
+        if (dst && rem >= 4) {
+            dst[0] = (char)(0xF0u | (cp >> 18));
+            dst[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+            dst[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+            dst[3] = (char)(0x80u | (cp & 0x3Fu));
+        }
+        return 4;
+    }
+    if (dst && rem >= 3) { dst[0] = (char)0xEFu; dst[1] = (char)0xBFu; dst[2] = (char)0xBDu; }
+    return 3;
+}
+static inline size_t _w32_wide_to_utf8_core(LPCWSTR src, size_t n, char *dst, size_t cap, int norm_slashes) {
+    size_t i = 0, out_n = 0;
+    while (i < n) {
+        uint32_t cp = (uint32_t)src[i++];
+        if (sizeof(WCHAR) == 2 && cp >= 0xD800u && cp <= 0xDBFFu && i < n) {
+            uint32_t lo = (uint32_t)src[i];
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                ++i;
+            }
+        }
+        if (norm_slashes && cp == '\\') cp = '/';
+        char tmp[4];
+        size_t need = _w32_utf8_encode_one(cp, tmp, sizeof(tmp));
+        if (dst) {
+            if (out_n + need > cap) break;
+            memcpy(dst + out_n, tmp, need);
+        }
+        out_n += need;
+    }
+    return out_n;
+}
+static inline size_t _w32_utf8_to_wide_core(LPCSTR src, size_t n, LPWSTR dst, size_t cap) {
+    const unsigned char *s = (const unsigned char *)src;
+    size_t i = 0, out_n = 0;
+    while (i < n) {
+        uint32_t cp = 0;
+        size_t adv = _w32_utf8_decode_one(s + i, n - i, &cp);
+        i += adv ? adv : 1;
+        if (sizeof(WCHAR) == 2 && cp > 0xFFFFu) {
+            uint32_t v = cp - 0x10000u;
+            if (dst) {
+                if (out_n + 2 > cap) break;
+                dst[out_n] = (WCHAR)(0xD800u + (v >> 10));
+                dst[out_n + 1] = (WCHAR)(0xDC00u + (v & 0x3FFu));
+            }
+            out_n += 2;
+        } else {
+            if (dst) {
+                if (out_n + 1 > cap) break;
+                dst[out_n] = (WCHAR)cp;
+            }
+            out_n += 1;
+        }
+    }
+    return out_n;
+}
 static inline void _w32_wide_to_norm(LPCWSTR in, char *out, size_t cap) {
     if (!out || cap == 0) return;
     if (!in) { out[0] = '\0'; return; }
     if (in[0] == '\\' && in[1] == '\\' && in[2] == '?' && in[3] == '\\') in += 4;
-    size_t i = 0;
-    while (in[i] && i + 1 < cap) {
-        char c = (in[i] < 128) ? (char)in[i] : '?';
-        out[i] = (c == '\\') ? '/' : c;
-        ++i;
-    }
-    out[i] = '\0';
+    size_t n = 0;
+    while (in[n]) ++n;
+    size_t written = _w32_wide_to_utf8_core(in, n, out, cap - 1, 1);
+    out[written] = '\0';
 }
 static inline DWORD GetFileAttributesW(LPCWSTR path) {
     if (!path) return INVALID_FILE_ATTRIBUTES;
@@ -1175,10 +1268,10 @@ static inline LANGID GetUserDefaultUILanguage(void) {
             case 9:  return 0x0412u; /* Korean */
             case 10: return 0x0404u; /* Traditional Chinese */
             case 11: return 0x0804u; /* Simplified Chinese */
+            case 17: return 0x0416u; /* Portuguese (Brazil) — SCE_SYSTEM_PARAM_LANG_PORTUGUESE_BR */
             case 18: return 0x0809u; /* English (UK) */
             case 20: return 0x080au; /* Spanish (Latin America) */
-            case 21: return 0x0c0cu; /* French (Canada) */
-            case 22: return 0x0416u; /* Portuguese (Brazil) */
+            case 22: return 0x0c0cu; /* French (Canada) — SCE_SYSTEM_PARAM_LANG_FRENCH_CA */
             default: break;
         }
     }
@@ -1324,12 +1417,9 @@ static inline BOOL _w32_fill_find_data(_W32_FIND_HANDLE *fh, LPWIN32_FIND_DATAW 
     struct dirent *de = readdir(fh->dir);
     if (!de) { SetLastError(ERROR_NO_MORE_FILES); return FALSE; }
     memset(data, 0, sizeof(*data));
-    size_t i = 0;
-    while (de->d_name[i] && i + 1 < MAX_PATH) {
-        data->cFileName[i] = (WCHAR)(unsigned char)de->d_name[i];
-        ++i;
-    }
-    data->cFileName[i] = 0;
+    size_t name_len = strlen(de->d_name);
+    size_t wlen = _w32_utf8_to_wide_core(de->d_name, name_len, data->cFileName, MAX_PATH - 1);
+    data->cFileName[wlen] = 0;
     char full[2304];
     snprintf(full, sizeof(full), "%s/%s", fh->dir_path, de->d_name);
     struct stat st;
@@ -1536,26 +1626,22 @@ static inline HANDLE CreateThread(PVOID sa, SIZE_T stackSize, LPTHREAD_START_ROU
     return (HANDLE)(uintptr_t)pt;
 }
 
-/* ---- UTF-16 <-> UTF-8 helpers (PS5 wchar_t is 2 bytes UTF-16LE!) ---- */
+/* ---- UTF-16/UTF-32 <-> UTF-8 helpers (PS5 wchar_t is 2 bytes UTF-16LE!) ---- */
 static inline int WideCharToMultiByte(UINT cp, DWORD fl, LPCWSTR src, int srclen, LPSTR dst, int dstlen, LPCSTR dc, BOOL *ud) {
     (void)cp; (void)fl; (void)dc; (void)ud;
     if (!src) return 0;
     size_t n = 0;
     if (srclen < 0) { while (src[n]) ++n; ++n; } else { n = (size_t)srclen; }
-    if (!dst || dstlen == 0) return (int)n;
-    size_t out = (n < (size_t)dstlen) ? n : (size_t)dstlen;
-    for (size_t i = 0; i < out; ++i) dst[i] = (src[i] < 128) ? (char)src[i] : '?';
-    return (int)out;
+    if (!dst || dstlen <= 0) return (int)_w32_wide_to_utf8_core(src, n, NULL, 0, 0);
+    return (int)_w32_wide_to_utf8_core(src, n, dst, (size_t)dstlen, 0);
 }
 
 static inline int MultiByteToWideChar(UINT cp, DWORD fl, LPCSTR src, int srclen, LPWSTR dst, int dstlen) {
     (void)cp; (void)fl;
     if (!src) return 0;
     size_t n = (srclen < 0) ? (strlen(src) + 1) : (size_t)srclen;
-    if (!dst || dstlen == 0) return (int)n;
-    size_t out = (n < (size_t)dstlen) ? n : (size_t)dstlen;
-    for (size_t i = 0; i < out; ++i) dst[i] = (WCHAR)(unsigned char)src[i];
-    return (int)out;
+    if (!dst || dstlen <= 0) return (int)_w32_utf8_to_wide_core(src, n, NULL, 0);
+    return (int)_w32_utf8_to_wide_core(src, n, dst, (size_t)dstlen);
 }
 
 /* ---- Registry / Module stubs ---- */
