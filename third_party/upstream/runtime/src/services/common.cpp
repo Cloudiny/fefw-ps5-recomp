@@ -419,25 +419,40 @@ bool exefs_patch_file(const std::filesystem::path& p) {
     const std::wstring ext = p.extension().wstring();
     return _wcsicmp(ext.c_str(), L".ips") == 0 || _wcsicmp(ext.c_str(), L".ips32") == 0 || _wcsicmp(ext.c_str(), L".pchtxt") == 0;
 }
+std::filesystem::path find_ci_subdir(const std::filesystem::path& dir, const char* target) {
+    namespace stdfs = std::filesystem;
+    std::error_code ec;
+    const stdfs::path direct = dir / target;
+    if (stdfs::is_directory(direct, ec)) return direct;
+    for (const stdfs::directory_entry& e : stdfs::directory_iterator(dir, ec)) {
+        if (!e.is_directory(ec)) continue;
+        const std::string sub = u8str(e.path().filename());
+        if (_stricmp(sub.c_str(), target) == 0) return e.path();
+    }
+    return {};
+}
 void find_mods(const std::filesystem::path& dir, const std::string& name, int depth, std::vector<ModInfo>& out) {
     namespace stdfs = std::filesystem;
     std::error_code ec;
-    const bool romfs = stdfs::is_directory(dir / "romfs", ec), exefs = stdfs::is_directory(dir / "exefs", ec);
-    if (depth > 0 && (romfs || exefs)) {
+    const stdfs::path romfs_path = find_ci_subdir(dir, "romfs");
+    const stdfs::path exefs_path = find_ci_subdir(dir, "exefs");
+    const bool romfs = !romfs_path.empty(), exefs = !exefs_path.empty();
+    if (romfs || exefs) {
         ModInfo m;
-        m.name = name;
+        m.name = name.empty() ? "default" : name;
         m.dir = u8str(dir);
         m.has_romfs = romfs;
         m.has_exefs = exefs;
-        if (exefs) m.exefs_patches = exefs_patch_files(u8str(dir / "exefs"));
+        if (exefs) m.exefs_patches = exefs_patch_files(u8str(exefs_path));
         read_mod_state(dir, &m.romfs_on, &m.exefs_on);
         out.push_back(std::move(m));
-        return;
+        if (depth > 0) return;
     }
     if (depth >= 4) return;
     for (const stdfs::directory_entry& e : stdfs::directory_iterator(dir, ec)) {
         if (!e.is_directory(ec)) continue;
         const std::string sub = u8str(e.path().filename());
+        if (depth == 0 && (_stricmp(sub.c_str(), "romfs") == 0 || _stricmp(sub.c_str(), "exefs") == 0)) continue;
         if (sub.empty() || sub[0] == '-' || sub[0] == '_' || sub[0] == '.') {
             if (!sub.empty() && sub[0] != '.') NXLOG_I("mods", "%s%s%s is off (its name starts with %c)", name.c_str(), name.empty() ? "" : "/", sub.c_str(), sub[0]);
             continue;
@@ -502,7 +517,9 @@ std::vector<RomfsMod> installed_mods() {
         if (m.has_exefs && !m.exefs_on) NXLOG_I("mods", "%s: exefs is off (mod.ini)", m.name.c_str());
         if (!romfs && !exefs) continue;
         const std::filesystem::path dir = std::filesystem::u8path(m.dir);
-        out.push_back({m.name, romfs ? u8str(dir / "romfs") : std::string(), exefs, exefs ? u8str(dir / "exefs") : std::string()});
+        const std::filesystem::path romfs_dir_path = romfs ? find_ci_subdir(dir, "romfs") : std::filesystem::path();
+        const std::filesystem::path exefs_dir_path = exefs ? find_ci_subdir(dir, "exefs") : std::filesystem::path();
+        out.push_back({m.name, romfs ? u8str(romfs_dir_path) : std::string(), exefs, exefs ? u8str(exefs_dir_path) : std::string()});
     }
     return out;
 }

@@ -214,17 +214,26 @@ def build_ffpkg(
                 _link_or_copy(idx_cand, stage_dir / "romfs-index.bin")
                 break
 
+        bundled_shaders = False
         if shader_cache_dir is None and (title_dir / "shader_cache" / "spirv.preload.pack").is_file():
             shader_cache_dir = title_dir / "shader_cache"
         elif shader_cache_dir is None and (title_dir / "shader_cache.preload.pack").is_file():
             shader_cache_dir = title_dir
         if shader_cache_dir is not None:
             sc = Path(shader_cache_dir)
+            # Fall back to title_dir/shader_cache (underscore) if caller passed non-existent shader-cache (hyphen) (Issue #12)
             fefw_pack = sc / "spirv.preload.pack"
             fefw_tsv = sc / "spirv" / "results.tsv"
+            if not (fefw_pack.is_file() and fefw_tsv.is_file()):
+                alt_pack = title_dir / "shader_cache" / "spirv.preload.pack"
+                alt_tsv = title_dir / "shader_cache" / "spirv" / "results.tsv"
+                if alt_pack.is_file() and alt_tsv.is_file():
+                    fefw_pack, fefw_tsv = alt_pack, alt_tsv
+
             if fefw_pack.is_file() and fefw_tsv.is_file():
                 _link_or_copy(fefw_pack, stage_dir / "shader_cache" / "spirv.preload.pack")
                 _link_or_copy(fefw_tsv, stage_dir / "shader_cache" / "spirv" / "results.tsv")
+                bundled_shaders = True
                 log(
                     f"[ffpkg] Bundled FEFW offline shader preload pack: {fefw_pack.name} "
                     f"({fefw_pack.stat().st_size / (1024**2):.1f} MiB) + spirv/results.tsv"
@@ -258,6 +267,7 @@ def build_ffpkg(
                         extra_src = tsv_found.parent / extra_name
                         if extra_src.is_file():
                             _link_or_copy(extra_src, sc_dst / extra_name)
+                    bundled_shaders = True
                     log(
                         f"[ffpkg] Bundled nxrt offline shader preload pack: {preload_pack.name} "
                         f"({preload_pack.stat().st_size / (1024**2):.1f} MiB) + results.tsv"
@@ -268,7 +278,14 @@ def build_ffpkg(
                         pack = title_dir / "shader-cache" / "shader-cache.pack"
                     if pack.is_file():
                         _link_or_copy(pack, stage_dir / "shader-cache" / "shader-cache.pack")
+                        bundled_shaders = True
                         log(f"[ffpkg] Bundled offline shader pack: {pack.name} ({pack.stat().st_size / (1024**2):.1f} MiB)")
+
+        if not bundled_shaders and has_fefw_nup:
+            raise FileNotFoundError(
+                f"Missing offline shader cache ({title_dir / 'shader_cache' / 'spirv.preload.pack'} + "
+                "spirv/results.tsv). Refusing to pack a shader-less .ffpkg that would render a black screen on PS5."
+            )
 
         mods_src = title_dir / "mods"
         if (mods_src / "manifest.tsv").is_file():

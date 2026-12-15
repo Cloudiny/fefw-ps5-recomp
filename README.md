@@ -18,6 +18,7 @@ Native PlayStation 5 (Fat / Slim / Pro) static recompilation port and desktop bu
 - **Fire Emblem-Themed PS5 Control Deck (`L1 + R1 + OPTIONS`):** Scoped strictly to PS5 controls (Resolution, 30/60/Uncapped FPS, FSR 1/NIS & Sharpness, Language, FPS HUD Position & Mode, Audio, Exit to PS5 Home).
 - **3-State Adjustable FPS HUD (`L3 + R3`):** Press `L3 + R3` at any time to cycle **Full (`FPS | ms | Res`) → Compact (`FPS`) → Off**, with 5 screen positions configurable in the menu.
 - **Native DualSense On-Screen Keyboard (`swkbd`):** Built-in DualSense QWERTY OSK for character naming and text prompts (no hang on `swkbd` screens).
+- **RomFS Translation & Custom Mods (`v0.1.8+`):** Drop loose RomFS mods (such as fan translations like `pt-BR`) into `<data_root>/mods/<ModName>/romfs/...` on your PS5 (`/mnt/ext1/fefw-ps5/mods/<ModName>/romfs/...` for FTP/ext1 installs, or `/data/fefw-ps5/mods/<ModName>/romfs/...` for `.ffpkg`/USB ShadowMount installs). The runtime overlays them automatically on top of `game/fefw.nup` (case-insensitive `romfs`/`RomFS` folder names supported; mods must match Switch 2 `v131072`).
 - **Per-User Save Game Manager & 1-Click Bug Reporter:** Import/export saves safely and collect sanitized PS5 logs straight into a GitHub Issue bundle from the Builder GUI.
 
 ---
@@ -95,11 +96,11 @@ Expected layout in `~/ps5-kit`:
 
 ### 3. Run the Desktop Builder (`PS5FefwBuilder`)
 
-1. Download **`PS5FefwBuilder-v0.1.6-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases) (or launch directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** on Windows 10/11 & Linux).
+1. Download **`PS5FefwBuilder-v0.1.8-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases) (or launch directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** on Windows 10/11 & Linux).
 2. Make it executable and launch:
    ```bash
-   chmod +x PS5FefwBuilder-v0.1.6-linux-x64.AppImage
-   ./PS5FefwBuilder-v0.1.6-linux-x64.AppImage
+   chmod +x PS5FefwBuilder-v0.1.8-linux-x64.AppImage
+   ./PS5FefwBuilder-v0.1.8-linux-x64.AppImage
    ```
 3. **Recommended (FTP Deploy):** Connect to your PS5 (`ftpsrv` on port `2121`), select your decrypted Switch 2 dump folder (`exefs/` + `romfs/`), optionally choose a Cover image in **Section 2 (PS5 Layout & Art)**, keep **`.ffpkg` unchecked** for fast future updates, and click **Build + Deploy to PS5**.
 4. **Manual USB / ShadowMount Copy (`v0.1.6+`):** The output folder `out/PPSA99206-vulkan/` contains zero build intermediates or symlinks (build intermediates live in the sibling `.work-PPSA99206/` folder). You can copy `PPSA99206-vulkan/` cleanly to USB and mount it with ShadowMount — `eboot.bin` automatically detects `/app0/game/fefw.nup` and stores writable `saves/`, `logs/`, and `ObeliskChamber.ini` under `/data/fefw-ps5/`.

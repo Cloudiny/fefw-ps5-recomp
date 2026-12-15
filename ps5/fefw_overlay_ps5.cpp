@@ -54,6 +54,51 @@ namespace {
 constexpr const char *kTag = "overlay_ps5";
 std::atomic<int> g_shader_backlog{0};
 
+/* UTF-8 helpers for swkbd (max_len is in UTF-16 code units, matching Nintendo swkbd / am.cpp). */
+size_t utf8_char_bytes(unsigned char lead) {
+    if (lead < 0x80u) return 1;
+    if ((lead & 0xE0u) == 0xC0u) return 2;
+    if ((lead & 0xF0u) == 0xE0u) return 3;
+    if ((lead & 0xF8u) == 0xF0u) return 4;
+    return 1;
+}
+
+size_t utf8_utf16_len(const std::string &s) {
+    size_t u16 = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        const size_t n = utf8_char_bytes(static_cast<unsigned char>(s[i]));
+        if (i + n > s.size()) {
+            u16 += 1;
+            break;
+        }
+        u16 += (n == 4) ? 2 : 1;
+        i += n;
+    }
+    return u16;
+}
+
+std::string utf8_truncate_utf16(const std::string &s, size_t max_u16) {
+    size_t u16 = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        const size_t n = utf8_char_bytes(static_cast<unsigned char>(s[i]));
+        if (i + n > s.size()) break;
+        const size_t units = (n == 4) ? 2 : 1;
+        if (u16 + units > max_u16) break;
+        u16 += units;
+        i += n;
+    }
+    return s.substr(0, i);
+}
+
+void utf8_pop_back(std::string &s) {
+    while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0u) == 0x80u) {
+        s.pop_back();
+    }
+    if (!s.empty()) s.pop_back();
+}
+
 /* 5-position FPS HUD (0=Off, 1=Top-Left, 2=Top-Center, 3=Top-Right, 4=Bottom-Left, 5=Bottom-Right) */
 constexpr const char *kHudPosNames[6] = {
     "Off",
@@ -181,8 +226,8 @@ struct Overlay::Impl {
             if (id != 0) {
                 kbd_req = r;
                 kbd_text = r.initial;
-                if (kbd_req.max_len > 0 && kbd_text.size() > kbd_req.max_len) {
-                    kbd_text.resize(kbd_req.max_len);
+                if (kbd_req.max_len > 0) {
+                    kbd_text = utf8_truncate_utf16(kbd_text, kbd_req.max_len);
                 }
                 kbd_row = 0;
                 kbd_col = 0;
@@ -710,7 +755,7 @@ uint64_t Overlay::set_keyboard_pad(uint64_t buttons, int lx, int ly) {
     }
     /* Square / Y = Backspace */
     if (fresh & hid::btn(hid::kBtnY)) {
-        if (!s.kbd_text.empty()) s.kbd_text.pop_back();
+        utf8_pop_back(s.kbd_text);
     }
     /* Triangle / X = Toggle Shift */
     if (fresh & hid::btn(hid::kBtnX)) {
@@ -727,10 +772,10 @@ uint64_t Overlay::set_keyboard_pad(uint64_t buttons, int lx, int ly) {
             };
             const char ch = (s.kbd_upper ? kRowsUpper : kRowsLower)[s.kbd_row][std::clamp(s.kbd_col, 0, 9)];
             const size_t lim = (s.kbd_req.max_len > 0) ? static_cast<size_t>(s.kbd_req.max_len) : 32u;
-            if (s.kbd_text.size() < lim) s.kbd_text.push_back(ch);
+            if (utf8_utf16_len(s.kbd_text) < lim) s.kbd_text.push_back(ch);
         } else {
             if (s.kbd_col == 0) s.kbd_upper = !s.kbd_upper;
-            else if (s.kbd_col == 1) { if (!s.kbd_text.empty()) s.kbd_text.pop_back(); }
+            else if (s.kbd_col == 1) { utf8_pop_back(s.kbd_text); }
             else if (s.kbd_col == 2) confirm();
             else if (s.kbd_col == 3) cancel();
         }

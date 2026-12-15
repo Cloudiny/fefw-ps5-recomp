@@ -156,3 +156,171 @@ def test_ffpkg_prioritizes_monolithic_fefw_nup_over_switch2_loose_romfs(
         assert "shader_cache/spirv.preload.pack" in staged_files
         assert "shader_cache/spirv/results.tsv" in staged_files
         assert not any("loose_should_not_be_copied" in f for f in staged_files)
+
+
+def test_ffpkg_recovers_from_hyphen_shader_cache_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #12 (v0.1.8): passing non-existent shader-cache (hyphen) must fall back to title_dir/shader_cache."""
+    from builder import ffpkg
+
+    title_dir = tmp_path / "PPSA99206-vulkan"
+    (title_dir / "sce_module").mkdir(parents=True)
+    (title_dir / "sce_sys").mkdir(parents=True)
+    (title_dir / "game" / "exefs").mkdir(parents=True)
+    (title_dir / "shader_cache" / "spirv").mkdir(parents=True)
+    (title_dir / "eboot.bin").write_bytes(b"eboot")
+    (title_dir / "sce_module" / "libc.prx").write_bytes(b"libc")
+    (title_dir / "sce_sys" / "param.json").write_text("{}", encoding="utf-8")
+    (title_dir / "ObeliskChamber.ini").write_text("[fs]\nromfs = /mnt/ext1/fefw-ps5/game/fefw.nup\n", encoding="utf-8")
+    (title_dir / "game" / "exefs" / "main").write_bytes(b"main")
+    (title_dir / "game" / "fefw.nup").write_bytes(b"NUP1" + b"\x00" * 512)
+    (title_dir / "shader_cache" / "spirv.preload.pack").write_bytes(b"NXSPACK1")
+    (title_dir / "shader_cache" / "spirv" / "results.tsv").write_text("ok\n", encoding="utf-8")
+
+    staged_files: list[str] = []
+    fake_dll = tmp_path / "UFS2Tool.dll"
+    fake_dll.write_bytes(b"dll")
+    monkeypatch.setattr(ffpkg, "resolve_ufs2tool_dll", lambda: fake_dll)
+    monkeypatch.setattr(ffpkg.shutil, "which", lambda name: "/usr/bin/dotnet")
+
+    def _fake_run(cmd, **_kw):
+        import subprocess as _sp
+
+        if "newfs" in cmd:
+            stage_root = Path(cmd[-2])
+            out_img = Path(cmd[-1])
+            staged_files.extend(
+                sorted(p.relative_to(stage_root).as_posix() for p in stage_root.rglob("*") if p.is_file())
+            )
+            out_img.write_bytes(b"FFPKG")
+            return _sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return _sp.CompletedProcess(cmd, 0, stdout="filesystem is clean\n", stderr="")
+
+    monkeypatch.setattr(ffpkg.subprocess, "run", _fake_run)
+    out_pkg = tmp_path / "recovered.ffpkg"
+    game_dir = tmp_path / "dump"
+    game_dir.mkdir(parents=True)
+    # Deliberately pass non-existent hyphen path as wsl_entry.py used to do
+    ffpkg.build_ffpkg(
+        title_dir,
+        game_dir=game_dir,
+        shader_cache_dir=title_dir / "shader-cache",
+        out_ffpkg=out_pkg,
+    )
+    assert out_pkg.is_file()
+    assert "shader_cache/spirv.preload.pack" in staged_files
+    assert "shader_cache/spirv/results.tsv" in staged_files
+
+
+def test_ffpkg_fails_fast_when_fefw_nup_has_no_shader_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #12 (v0.1.8): never silently pack a black-screen .ffpkg with missing shaders."""
+    from builder import ffpkg
+
+    title_dir = tmp_path / "PPSA99206-vulkan"
+    (title_dir / "sce_module").mkdir(parents=True)
+    (title_dir / "sce_sys").mkdir(parents=True)
+    (title_dir / "game" / "exefs").mkdir(parents=True)
+    (title_dir / "eboot.bin").write_bytes(b"eboot")
+    (title_dir / "sce_module" / "libc.prx").write_bytes(b"libc")
+    (title_dir / "sce_sys" / "param.json").write_text("{}", encoding="utf-8")
+    (title_dir / "ObeliskChamber.ini").write_text("[fs]\nromfs = /mnt/ext1/fefw-ps5/game/fefw.nup\n", encoding="utf-8")
+    (title_dir / "game" / "exefs" / "main").write_bytes(b"main")
+    (title_dir / "game" / "fefw.nup").write_bytes(b"NUP1" + b"\x00" * 512)
+
+    fake_dll = tmp_path / "UFS2Tool.dll"
+    fake_dll.write_bytes(b"dll")
+    monkeypatch.setattr(ffpkg, "resolve_ufs2tool_dll", lambda: fake_dll)
+    monkeypatch.setattr(ffpkg.shutil, "which", lambda name: "/usr/bin/dotnet")
+
+    game_dir = tmp_path / "dump"
+    game_dir.mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match="shader"):
+        ffpkg.build_ffpkg(title_dir, game_dir=game_dir, out_ffpkg=tmp_path / "broken.ffpkg")
+
+
+def test_ps5_overlay_utf8_swkbd_helpers(tmp_path: Path) -> None:
+    """Issue #13 (v0.1.8): CJK protagonist default name '伊修玛尔' must not be truncated by UTF-8 byte length."""
+    import re
+    import shutil
+    import subprocess
+
+    gxx = shutil.which("g++") or shutil.which("clang++")
+    assert gxx, "Host C++ compiler required to verify PS5 overlay UTF-8 helpers"
+
+    src_text = (Path(__file__).resolve().parents[1] / "ps5" / "fefw_overlay_ps5.cpp").read_text(encoding="utf-8")
+    m = re.search(
+        r"(size_t utf8_char_bytes\(.*?void utf8_pop_back\(std::string &s\) \{.*?\n\})",
+        src_text,
+        re.DOTALL,
+    )
+    assert m is not None, "UTF-8 swkbd helpers missing from ps5/fefw_overlay_ps5.cpp"
+    assert "utf8_truncate_utf16(kbd_text, kbd_req.max_len)" in src_text
+    assert "utf8_pop_back(s.kbd_text)" in src_text
+    assert "utf8_utf16_len(s.kbd_text) < lim" in src_text
+
+    harness = tmp_path / "test_utf8_swkbd.cpp"
+    harness.write_text(
+        "#include <cassert>\n#include <cstddef>\n#include <string>\n"
+        + m.group(1)
+        + """
+int main() {
+    const std::string cn = "\\xE4\\xBC\\x8A\\xE4\\xBF\\xAE\\xE7\\x8E\\x9B\\xE5\\xB0\\x94"; // 伊修玛尔 (4 chars, 12 bytes)
+    assert(cn.size() == 12);
+    assert(utf8_utf16_len(cn) == 4);
+    assert(utf8_truncate_utf16(cn, 8) == cn);
+    assert(utf8_truncate_utf16(cn, 4) == cn);
+    assert(utf8_truncate_utf16(cn, 2) == "\\xE4\\xBC\\x8A\\xE4\\xBF\\xAE"); // 伊修 (6 bytes)
+    assert(utf8_truncate_utf16(cn, 0) == "");
+
+    // Surrogate pair (4-byte UTF-8 = 2 UTF-16 code units)
+    const std::string emoji = "\\xF0\\x9F\\x98\\x80""A";
+    assert(utf8_utf16_len(emoji) == 3);
+    assert(utf8_truncate_utf16(emoji, 1) == "");
+    assert(utf8_truncate_utf16(emoji, 2) == "\\xF0\\x9F\\x98\\x80");
+    assert(utf8_truncate_utf16(emoji, 3) == emoji);
+
+    // Backspace deletes whole UTF-8 code points
+    std::string s = cn;
+    utf8_pop_back(s);
+    assert(s == "\\xE4\\xBC\\x8A\\xE4\\xBF\\xAE\\xE7\\x8E\\x9B"); // 伊修玛
+    utf8_pop_back(s);
+    assert(s == "\\xE4\\xBC\\x8A\\xE4\\xBF\\xAE"); // 伊修
+    utf8_pop_back(s);
+    assert(s == "\\xE4\\xBC\\x8A"); // 伊
+    utf8_pop_back(s);
+    assert(s.empty());
+    utf8_pop_back(s);
+    assert(s.empty());
+    return 0;
+}
+""",
+        encoding="utf-8",
+    )
+    out_bin = tmp_path / "test_utf8_swkbd"
+    res = subprocess.run([gxx, "-std=c++20", str(harness), "-o", str(out_bin)], capture_output=True, text=True)
+    assert res.returncode == 0, f"Compile failed: {res.stderr}"
+    run_res = subprocess.run([str(out_bin)], capture_output=True, text=True)
+    assert run_res.returncode == 0, f"UTF-8 test failed: {run_res.stderr}"
+
+
+def test_runtime_ini_and_mods_support(tmp_path: Path) -> None:
+    """Issue #14 (v0.1.8): INI must declare [fs] mods and runtime must scan RomFS mods case-insensitively."""
+    from builder import cli
+
+    ini_path = tmp_path / "ObeliskChamber.ini"
+    cli._write_fefw_runtime_ini(ini_path, storage_root="/mnt/ext1")
+    text = ini_path.read_text(encoding="utf-8")
+    assert "mods = /mnt/ext1/fefw-ps5/mods" in text
+
+    repo = Path(__file__).resolve().parents[1]
+    common_cpp = (repo / "third_party" / "upstream" / "runtime" / "src" / "services" / "common.cpp").read_text(
+        encoding="utf-8"
+    )
+    assert "find_ci_subdir" in common_cpp
+    stubs_cpp = (repo / "ps5" / "fefw_stubs_ps5.cpp").read_text(encoding="utf-8")
+    assert "mods = " in stubs_cpp
+    wsl_py = (repo / "builder" / "wsl_entry.py").read_text(encoding="utf-8")
+    assert 'title_dir / "shader_cache"' in wsl_py

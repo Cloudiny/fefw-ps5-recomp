@@ -960,11 +960,8 @@ void start_romfs_prescan() {
     static const bool prescan = config_get_bool("fs", "prescan", true);
     if (!prescan) return;
     std::vector<std::string> folders{romfs_dir()};
-    for (const ModInfo& m : mods_list())   // the mods rom_image() lays over the game's files (installed_mods: romfs on in mod.ini)
-        if (m.has_romfs && m.romfs_on) {
-            const std::u8string u = (std::filesystem::u8path(m.dir) / "romfs").u8string();
-            folders.emplace_back(reinterpret_cast<const char*>(u.data()), u.size());
-        }
+    for (const RomfsMod& m : installed_mods())   // the mods rom_image() lays over the game's files (romfs on in mod.ini, case-insensitive)
+        if (!m.romfs.empty()) folders.push_back(m.romfs);
     fs::romfs_prescan(folders);
 }
 

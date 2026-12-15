@@ -210,10 +210,16 @@ def dispatch(action: str, options: dict[str, Any]) -> Any:
 
     if action == "ffpkg":
         _emit_progress(88, "[ffpkg] Packing All-in-One UFS2 .ffpkg...")
+        resolved_sc = shaders_dir
+        if resolved_sc is None or not Path(resolved_sc).exists():
+            if (title_dir / "shader_cache" / "spirv.preload.pack").is_file():
+                resolved_sc = title_dir / "shader_cache"
+            else:
+                resolved_sc = title_dir / "shader-cache"
         pkg_path = ffpkg.build_ffpkg(
             title_dir,
             game_dir=resolved_game,
-            shader_cache_dir=(shaders_dir or (title_dir / "shader-cache")) if include_shaders else None,
+            shader_cache_dir=resolved_sc if include_shaders else None,
             out_ffpkg=out_ffpkg,
             progress_cb=_log_ffpkg,
         )

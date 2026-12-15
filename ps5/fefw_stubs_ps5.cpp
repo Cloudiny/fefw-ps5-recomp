@@ -254,7 +254,7 @@ static void fefw_ps5_sync_app0_ini(const char *root, const char *ini_path) {
     }
 
     std::string out;
-    bool saw_exefs = false, saw_romfs = false, saw_save = false, saw_sc = false;
+    bool saw_exefs = false, saw_romfs = false, saw_save = false, saw_mods = false, saw_sc = false;
     bool in_fs = false, in_nvn = false;
     size_t pos = 0;
     while (pos < src_text.size()) {
@@ -286,6 +286,11 @@ static void fefw_ps5_sync_app0_ini(const char *root, const char *ini_path) {
             saw_save = true;
             continue;
         }
+        if (in_fs && trimmed.rfind("mods", 0) == 0 && trimmed.find('=') != std::string::npos) {
+            out += std::string("mods = ") + root + "/mods\n";
+            saw_mods = true;
+            continue;
+        }
         if (in_nvn && trimmed.rfind("shader_cache", 0) == 0 && trimmed.find('=') != std::string::npos) {
             out += "shader_cache = /app0/shader_cache/spirv\n";
             saw_sc = true;
@@ -293,11 +298,12 @@ static void fefw_ps5_sync_app0_ini(const char *root, const char *ini_path) {
         }
         out += line + "\n";
     }
-    if (!saw_exefs || !saw_romfs || !saw_save) {
+    if (!saw_exefs || !saw_romfs || !saw_save || !saw_mods) {
         out += "\n[fs]\n";
-        out += "exefs = /app0/game/exefs\n";
-        out += "romfs = /app0/game/fefw.nup\n";
-        out += std::string("save_dir = ") + root + "/saves\n";
+        if (!saw_exefs) out += "exefs = /app0/game/exefs\n";
+        if (!saw_romfs) out += "romfs = /app0/game/fefw.nup\n";
+        if (!saw_save)  out += std::string("save_dir = ") + root + "/saves\n";
+        if (!saw_mods)  out += std::string("mods = ") + root + "/mods\n";
     }
     if (!saw_sc) {
         out += "\n[nvn]\n";
@@ -314,12 +320,14 @@ __attribute__((constructor(101)))
 static void fefw_ps5_early_boot_init(void) {
     (void)sceSystemServiceHideSplashScreen();
     const char *root = fefw_ps5_resolve_data_root();
-    char logs_d[320], saves_d[320], ini_p[320], log_p[320], crash_p[320], exit_p[320], early_p[320];
+    char logs_d[320], saves_d[320], mods_d[320], ini_p[320], log_p[320], crash_p[320], exit_p[320], early_p[320];
     std::snprintf(logs_d, sizeof(logs_d), "%s/logs", root);
     std::snprintf(saves_d, sizeof(saves_d), "%s/saves", root);
+    std::snprintf(mods_d, sizeof(mods_d), "%s/mods", root);
     (void)mkdir(root, 0777);
     (void)mkdir(logs_d, 0777);
     (void)mkdir(saves_d, 0777);
+    (void)mkdir(mods_d, 0777);
     std::snprintf(ini_p, sizeof(ini_p), "%s/ObeliskChamber.ini", root);
     if (fefw_ps5_app0_bundle_mode) {
         fefw_ps5_sync_app0_ini(root, ini_p);

@@ -579,6 +579,7 @@ def _write_fefw_runtime_ini(
         f"exefs = {data_root}/game/exefs\n"
         f"romfs = {data_root}/game/fefw.nup\n"
         f"save_dir = {data_root}/saves\n"
+        f"mods = {data_root}/mods\n"
         "\n"
         "[fefw]\n"
         f"output = {output_res}\n"
