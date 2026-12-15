@@ -39,6 +39,7 @@
 #ifdef __PROSPERO__
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <ucontext.h>
 #include <unistd.h>
 #include "nxrt/memory.h"
@@ -165,6 +166,14 @@ static void fefw_ps5_sig_handler(int sig, siginfo_t *si, void *uctx) {
     _exit(128 + sig);
 }
 
+static bool fefw_ps5_file_exists(const char *path) {
+    struct stat st {};
+    return path && stat(path, &st) == 0;
+}
+
+static bool fefw_ps5_app0_bundle_mode = false;
+static const char *fefw_ps5_resolve_data_root(void);
+
 extern "C" void fefw_ps5_install_sig_handlers(void) {
     stack_t ss{};
     ss.ss_sp = g_ps5_sigaltstack_buf;
@@ -183,10 +192,12 @@ extern "C" void fefw_ps5_install_sig_handlers(void) {
     int r_trap = sigaction(SIGTRAP, &sa, nullptr);
     int r_sys  = sigaction(SIGSYS, &sa, nullptr);
     signal(SIGPIPE, SIG_IGN);
-    FILE *fp = std::fopen("/mnt/ext1/fefw-ps5/logs/ps5_sig.log", "a");
+    char sig_log[320];
+    std::snprintf(sig_log, sizeof(sig_log), "%s/logs/ps5_sig.log", fefw_ps5_resolve_data_root());
+    FILE *fp = std::fopen(sig_log, "a");
     if (fp) {
-        std::fprintf(fp, "sigaction rc: ALT=%d SEGV=%d BUS=%d ILL=%d ABRT=%d FPE=%d TRAP=%d SYS=%d\n",
-                     r_alt, r_segv, r_bus, r_ill, r_abrt, r_fpe, r_trap, r_sys);
+        std::fprintf(fp, "sigaction rc: ALT=%d SEGV=%d BUS=%d ILL=%d ABRT=%d FPE=%d TRAP=%d SYS=%d app0_mode=%d\n",
+                     r_alt, r_segv, r_bus, r_ill, r_abrt, r_fpe, r_trap, r_sys, fefw_ps5_app0_bundle_mode ? 1 : 0);
         std::fclose(fp);
     }
 }
@@ -206,17 +217,113 @@ static const char *fefw_ps5_resolve_data_root(void) {
         std::fclose(fp);
     }
     if (buf[0] != '/') {
-        std::snprintf(buf, sizeof(buf), "%s", fallback);
+        /* If copied manually to USB / ShadowMount / .ffpkg without fefw_data_root.txt,
+           auto-detect self-contained /app0/game/fefw.nup and keep writable saves/logs in /data/fefw-ps5 (Issue #11). */
+        char probe[320];
+        std::snprintf(probe, sizeof(probe), "%s/game/fefw.nup", fallback);
+        if (!fefw_ps5_file_exists(probe) && fefw_ps5_file_exists("/app0/game/fefw.nup")) {
+            fefw_ps5_app0_bundle_mode = true;
+            std::snprintf(buf, sizeof(buf), "/data/fefw-ps5");
+        } else {
+            std::snprintf(buf, sizeof(buf), "%s", fallback);
+        }
+    } else {
+        char probe[320];
+        std::snprintf(probe, sizeof(probe), "%s/game/fefw.nup", buf);
+        if (!fefw_ps5_file_exists(probe) && fefw_ps5_file_exists("/app0/game/fefw.nup")) {
+            fefw_ps5_app0_bundle_mode = true;
+        }
     }
     return buf;
+}
+
+static void fefw_ps5_sync_app0_ini(const char *root, const char *ini_path) {
+    /* Rewrite [fs] and [nvn] shader_cache paths to read-only /app0 while keeping writable saves in <root>/saves. */
+    std::string src_text;
+    const char *read_src = fefw_ps5_file_exists(ini_path) ? ini_path : "/app0/ObeliskChamber.ini";
+    if (!fefw_ps5_file_exists(read_src)) {
+        read_src = "/app0/fefw.ini";
+    }
+    if (FILE *fp = std::fopen(read_src, "rb")) {
+        char tmp[1024];
+        size_t n = 0;
+        while ((n = std::fread(tmp, 1, sizeof(tmp), fp)) > 0) {
+            src_text.append(tmp, n);
+        }
+        std::fclose(fp);
+    }
+
+    std::string out;
+    bool saw_exefs = false, saw_romfs = false, saw_save = false, saw_sc = false;
+    bool in_fs = false, in_nvn = false;
+    size_t pos = 0;
+    while (pos < src_text.size()) {
+        size_t nl = src_text.find('\n', pos);
+        std::string line = (nl == std::string::npos) ? src_text.substr(pos) : src_text.substr(pos, nl - pos);
+        pos = (nl == std::string::npos) ? src_text.size() : nl + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+
+        std::string trimmed = line;
+        while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t')) trimmed.erase(trimmed.begin());
+        if (!trimmed.empty() && trimmed.front() == '[') {
+            in_fs = (trimmed.rfind("[fs]", 0) == 0);
+            in_nvn = (trimmed.rfind("[nvn]", 0) == 0);
+            out += line + "\n";
+            continue;
+        }
+        if (in_fs && trimmed.rfind("exefs", 0) == 0 && trimmed.find('=') != std::string::npos) {
+            out += "exefs = /app0/game/exefs\n";
+            saw_exefs = true;
+            continue;
+        }
+        if (in_fs && trimmed.rfind("romfs", 0) == 0 && trimmed.find('=') != std::string::npos) {
+            out += "romfs = /app0/game/fefw.nup\n";
+            saw_romfs = true;
+            continue;
+        }
+        if (in_fs && trimmed.rfind("save_dir", 0) == 0 && trimmed.find('=') != std::string::npos) {
+            out += std::string("save_dir = ") + root + "/saves\n";
+            saw_save = true;
+            continue;
+        }
+        if (in_nvn && trimmed.rfind("shader_cache", 0) == 0 && trimmed.find('=') != std::string::npos) {
+            out += "shader_cache = /app0/shader_cache/spirv\n";
+            saw_sc = true;
+            continue;
+        }
+        out += line + "\n";
+    }
+    if (!saw_exefs || !saw_romfs || !saw_save) {
+        out += "\n[fs]\n";
+        out += "exefs = /app0/game/exefs\n";
+        out += "romfs = /app0/game/fefw.nup\n";
+        out += std::string("save_dir = ") + root + "/saves\n";
+    }
+    if (!saw_sc) {
+        out += "\n[nvn]\n";
+        out += "shader_cache = /app0/shader_cache/spirv\n";
+        out += "push_uniforms = true\n";
+    }
+    if (FILE *fp = std::fopen(ini_path, "wb")) {
+        (void)std::fwrite(out.data(), 1, out.size(), fp);
+        std::fclose(fp);
+    }
 }
 
 __attribute__((constructor(101)))
 static void fefw_ps5_early_boot_init(void) {
     (void)sceSystemServiceHideSplashScreen();
     const char *root = fefw_ps5_resolve_data_root();
-    char ini_p[320], log_p[320], crash_p[320], exit_p[320], early_p[320];
+    char logs_d[320], saves_d[320], ini_p[320], log_p[320], crash_p[320], exit_p[320], early_p[320];
+    std::snprintf(logs_d, sizeof(logs_d), "%s/logs", root);
+    std::snprintf(saves_d, sizeof(saves_d), "%s/saves", root);
+    (void)mkdir(root, 0777);
+    (void)mkdir(logs_d, 0777);
+    (void)mkdir(saves_d, 0777);
     std::snprintf(ini_p, sizeof(ini_p), "%s/ObeliskChamber.ini", root);
+    if (fefw_ps5_app0_bundle_mode) {
+        fefw_ps5_sync_app0_ini(root, ini_p);
+    }
     std::snprintf(log_p, sizeof(log_p), "%s/logs/fefw_boot.log", root);
     std::snprintf(crash_p, sizeof(crash_p), "%s/logs/ps5_crash.log", root);
     std::snprintf(exit_p, sizeof(exit_p), "%s/logs/ps5_exit.log", root);

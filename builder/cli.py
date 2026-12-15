@@ -202,7 +202,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "runtime": f"Static PS5 runtime (build/{RUNTIME_LIB_NAME})",
         "xlate": f"Shader translator (build/xlate/{XLATE_BIN_NAME})",
         "eboot": f"Signed FSELF (out/{TITLE_ID}-vulkan/eboot.bin)",
-        "dotnet": ".NET SDK (shader translator)",
+        "dotnet": ".NET 10.0 Runtime (shader translator)",
         "pyqt6": "PyQt6 (desktop GUI)",
         "ready": "READY",
         "missing": "MISSING",
@@ -235,7 +235,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "runtime": f"Runtime estático PS5 (build/{RUNTIME_LIB_NAME})",
         "xlate": f"Traductor de shaders (build/xlate/{XLATE_BIN_NAME})",
         "eboot": f"FSELF firmado (out/{TITLE_ID}-vulkan/eboot.bin)",
-        "dotnet": ".NET SDK (traductor de shaders)",
+        "dotnet": "Runtime .NET 10.0 (traductor de shaders)",
         "pyqt6": "PyQt6 (interfaz gráfica)",
         "ready": "LISTO",
         "missing": "FALTANTE",
@@ -258,6 +258,57 @@ MESSAGES: dict[str, dict[str, str]] = {
         "no_action": "Indica --check, --show-layout, --build o --deploy-ftp <IP>. Usa --help para ver opciones.",
     },
 }
+
+
+def _detect_dotnet_runtime(required_major: int = 10) -> tuple[bool, str, str]:
+    """Check `dotnet --list-runtimes` for `Microsoft.NETCore.App <required_major>.x`.
+
+    Returns ``(ok, matched_version, detail_text)``.
+    """
+    dotnet_bin = shutil.which("dotnet")
+    if not dotnet_bin:
+        return False, "", f"dotnet not found (.NET {required_major}.0 Runtime required)"
+
+    runtimes: list[str] = []
+    proc = subprocess.run([dotnet_bin, "--list-runtimes"], capture_output=True, text=True, check=False)
+    if proc.returncode == 0:
+        for line in proc.stdout.splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 2 and parts[0] == "Microsoft.NETCore.App":
+                runtimes.append(parts[1])
+
+    for ver in runtimes:
+        major_str = ver.split(".", 1)[0]
+        if major_str.isdigit() and int(major_str) == required_major:
+            return True, ver, f"Microsoft.NETCore.App {ver}"
+
+    if runtimes:
+        found = ", ".join(runtimes)
+        return False, "", f".NET {required_major}.0 Runtime required (found only: {found})"
+
+    # Fallback probe if --list-runtimes returned empty
+    ver_proc = subprocess.run([dotnet_bin, "--version"], capture_output=True, text=True, check=False)
+    raw_ver = ver_proc.stdout.strip() if ver_proc.returncode == 0 else ""
+    if raw_ver and raw_ver.split(".", 1)[0] == str(required_major):
+        return True, raw_ver, raw_ver
+    detail = f".NET {required_major}.0 Runtime required" + (f" (found: {raw_ver})" if raw_ver else "")
+    return False, "", detail
+
+
+def _require_dotnet10_runtime() -> str:
+    """Fail-fast check before expensive lifting/RomFS packing so missing .NET 10 aborts in <1s (Issue #12)."""
+    ok, version, detail = _detect_dotnet_runtime(required_major=10)
+    if ok:
+        return shutil.which("dotnet") or "dotnet"
+    raise RuntimeError(
+        f"Missing required .NET 10.0 Runtime for offline SPIR-V shader translation ({detail}).\n"
+        "The bundled spirv_harness.dll targets Microsoft.NETCore.App 10.0.0 (.NET 8/9 will fail with exit code 150).\n"
+        "Install .NET 10 Runtime before building:\n"
+        "  • Arch / CachyOS / SteamOS: sudo pacman -S --needed dotnet-runtime\n"
+        "  • Ubuntu / Debian / WSL2:   sudo apt install dotnet-runtime-10.0  (or https://dot.net/v1/dotnet-install.sh --channel 10.0 --runtime dotnet)\n"
+        "  • Fedora:                   sudo dnf install dotnet-runtime-10.0\n"
+        "  • Windows 10/11 tip:        Use PS5RecompHub (https://github.com/Cloudiny/ps5-recomp-windows/releases) — .NET 10 + ps5-kit are preinstalled."
+    )
 
 
 def collect_readiness() -> dict[str, Any]:
@@ -293,12 +344,7 @@ def collect_readiness() -> dict[str, Any]:
     eboot_ok = eboot_path.is_file()
     eboot_size = eboot_path.stat().st_size if eboot_ok else 0
 
-    dotnet_bin = shutil.which("dotnet")
-    dotnet_version = ""
-    if dotnet_bin:
-        proc = subprocess.run([dotnet_bin, "--version"], capture_output=True, text=True, check=False)
-        if proc.returncode == 0:
-            dotnet_version = proc.stdout.strip()
+    dotnet_ok, dotnet_version, dotnet_detail = _detect_dotnet_runtime(required_major=10)
 
     pyqt6_ok = importlib.util.find_spec("PyQt6") is not None
 
@@ -319,8 +365,9 @@ def collect_readiness() -> dict[str, Any]:
         "eboot_path": str(eboot_path),
         "eboot_ok": eboot_ok,
         "eboot_size": eboot_size,
-        "dotnet_ok": bool(dotnet_version),
-        "dotnet_version": dotnet_version,
+        "dotnet_ok": dotnet_ok,
+        "dotnet_version": dotnet_version or dotnet_detail,
+        "dotnet_detail": dotnet_detail,
         "pyqt6_ok": pyqt6_ok,
     }
 
@@ -587,6 +634,16 @@ def _run_fefw_switch2_pipeline(
             log_cb(msg)
 
     _require_valid_sdk(sdk_dir)
+    # Fail-fast .NET 10 runtime check BEFORE expensive lifting & 27+ GiB RomFS packing (Issue #12)
+    out_pack_early = title_dir / "shader_cache" / "spirv.preload.pack"
+    out_tsv_early = title_dir / "shader_cache" / "spirv" / "results.tsv"
+    needs_dotnet10 = (
+        (not eboot_only and include_shaders and not (out_pack_early.is_file() and out_tsv_early.is_file()))
+        or (build_ffpkg_out is not None)
+    )
+    if needs_dotnet10:
+        _require_dotnet10_runtime()
+
     worker_jobs = str(jobs or max(1, (os.cpu_count() or 4) - 2))
     exefs_src, romfs_src = _locate_switch2_exefs_romfs(game_dir, require_romfs=not eboot_only)
     upstream = PROJECT_ROOT / "third_party" / "upstream"
@@ -603,8 +660,9 @@ def _run_fefw_switch2_pipeline(
         py_parts.append(py_env["PYTHONPATH"])
     py_env["PYTHONPATH"] = os.pathsep.join(py_parts)
 
-    # Keep all build intermediates strictly inside <title_dir>/.work (never polluting repo root)
-    work_root = title_dir / ".work"
+    # Keep all build intermediates OUTSIDE <title_dir> (sibling .work-<TITLE_ID>/) so
+    # <title_dir> stays 100% clean for direct USB / ShadowMount copy without build junk (Issue #11).
+    work_root = title_dir.parent / f".work-{TITLE_ID}"
     work_root.mkdir(parents=True, exist_ok=True)
     sub_cwd = work_root
 
@@ -760,14 +818,9 @@ def _run_fefw_switch2_pipeline(
             _log(f"[shaders] Offline shader pack cached: {out_pack} ({out_pack.stat().st_size / (1024**2):.1f} MiB)")
         else:
             harness_dll = PROJECT_ROOT / "tools" / "spirv_harness" / "spirv_harness.dll"
-            dotnet_bin = shutil.which("dotnet")
             if not harness_dll.is_file():
                 raise FileNotFoundError(f"Bundled spirv_harness.dll not found at {harness_dll}")
-            if not dotnet_bin:
-                raise RuntimeError(
-                    "'.NET' runtime (dotnet) is required for offline SPIR-V shader translation. "
-                    "Install dotnet-runtime-10.0 (or dotnet-sdk) and retry."
-                )
+            dotnet_bin = _require_dotnet10_runtime()
             corpus_dir = sub_cwd / "shader_corpus"
             spv_dir = sub_cwd / "shader_spv"
             if not (corpus_dir / ".done").is_file():

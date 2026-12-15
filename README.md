@@ -44,13 +44,16 @@ Native PlayStation 5 (Fat / Slim / Pro) static recompilation port and desktop bu
 
 ---
 
-## Quick Start (Linux AppImage)
+## Quick Start
+
+> [!TIP]
+> **Windows 10/11 & Linux Universal Launcher:** Use **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** — it pre-installs `.NET 10`, `ps5-kit-v1`, and the isolated WSL2 runtime automatically on Windows 10/11 (or runs natively on Linux with 1-click `~/ps5-kit` setup) and pulls the latest `PS5FefwBuilder` `.AppImage` for you.
 
 ### 1. Install the Open-Source PS5 Homebrew SDK (`ps5-kit`)
 
 This project uses exclusively open-source PS5 homebrew toolchains (`ps5-payload-dev/sdk`, `pacbrew-repo`, `mihawk-99/PS5_PayloadSDK`, `PS5_Vulkan`, `PS5_Mesa`, LLVM/Clang). **No proprietary Sony SDK is required or supported.**
 
-Download and extract **`ps5-kit-v1`** into `~/ps5-kit` (the Linux AppImage auto-detects `~/ps5-kit` with zero environment variables required):
+Download and extract **`ps5-kit-v1`** from the shared **[`Cloudiny/ps5-kit`](https://github.com/Cloudiny/ps5-kit/releases/tag/ps5-kit-v1)** repo into `~/ps5-kit` (the Linux AppImage auto-detects `~/ps5-kit` with zero environment variables required):
 
 > [!NOTE]
 > Extract **without** `--strip-components=1` — `ps5-kit-v1.tar.zst` contains `kit/`, `tools/`, and `ref/` directly at the archive root.
@@ -58,9 +61,9 @@ Download and extract **`ps5-kit-v1`** into `~/ps5-kit` (the Linux AppImage auto-
 ```bash
 mkdir -p ~/ps5-kit
 curl -L -o ps5-kit-v1.tar.zst \
-  https://github.com/Cloudiny/fefw-ps5-recomp/releases/download/ps5-kit-v1/ps5-kit-v1.tar.zst
+  https://github.com/Cloudiny/ps5-kit/releases/download/ps5-kit-v1/ps5-kit-v1.tar.zst
 curl -L -o ps5-kit-v1.tar.zst.sha256 \
-  https://github.com/Cloudiny/fefw-ps5-recomp/releases/download/ps5-kit-v1/ps5-kit-v1.tar.zst.sha256
+  https://github.com/Cloudiny/ps5-kit/releases/download/ps5-kit-v1/ps5-kit-v1.tar.zst.sha256
 sha256sum -c ps5-kit-v1.tar.zst.sha256
 tar --zstd -xf ps5-kit-v1.tar.zst -C ~/ps5-kit
 ls ~/ps5-kit   # Expected: kit/  ref/  tools/
@@ -80,22 +83,27 @@ Expected layout in `~/ps5-kit`:
 - `kit/sdk/target/lib/libps5platform.a`
 - `tools/bin/{clang, ld.lld, llvm-nm, ps5-native-tool}`
 
-### 2. Linux Host Dependencies
+### 2. Linux Host Dependencies (**`.NET 10.0 Runtime`** Required)
+
+> [!IMPORTANT]
+> The bundled offline SPIR-V shader translator (`spirv_harness.dll`) targets **`Microsoft.NETCore.App 10.0.0`**. `.NET 8` / `.NET 9` will not run it (`v0.1.6+` checks for `.NET 10.0` fail-fast before starting any build).
 
 - **Arch / CachyOS / SteamOS:** `sudo pacman -S --needed python python-pyqt6 python-pillow python-zstandard dotnet-runtime zstd`
-- **Ubuntu / Debian / Mint:** `sudo apt install python3 python3-pyqt6 python3-pil python3-zstandard dotnet-runtime-8.0 zstd`
-- **Fedora:** `sudo dnf install python3 python3-pyqt6 python3-pillow python3-zstandard dotnet-runtime-8.0 zstd`
+- **Ubuntu / Debian / Mint / WSL2:** `sudo apt install python3 python3-pyqt6 python3-pil python3-zstandard dotnet-runtime-10.0 zstd`
+  *(If your distro's apt feed does not ship `dotnet-runtime-10.0` yet, install it cleanly via Microsoft's official script: `curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0 --runtime dotnet --install-dir /usr/local/share/dotnet && sudo ln -sf /usr/local/share/dotnet/dotnet /usr/local/bin/dotnet`.)*
+- **Fedora:** `sudo dnf install python3 python3-pyqt6 python3-pillow python3-zstandard dotnet-runtime-10.0 zstd`
 
 ### 3. Run the Desktop Builder (`PS5FefwBuilder`)
 
-1. Download **`PS5FefwBuilder-v0.1.0-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases).
+1. Download **`PS5FefwBuilder-v0.1.6-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases) (or launch directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** on Windows 10/11 & Linux).
 2. Make it executable and launch:
    ```bash
-   chmod +x PS5FefwBuilder-v0.1.0-linux-x64.AppImage
-   ./PS5FefwBuilder-v0.1.0-linux-x64.AppImage
+   chmod +x PS5FefwBuilder-v0.1.6-linux-x64.AppImage
+   ./PS5FefwBuilder-v0.1.6-linux-x64.AppImage
    ```
-3. Connect to your PS5 (`ftpsrv` on port `2121`), select your decrypted Switch 2 dump folder (`exefs/` + `romfs/`), optionally choose a Cover image in **Section 2 (PS5 Layout & Art)**, keep **`.ffpkg` unchecked** for fast future updates, and click **Build + Deploy to PS5**.
-4. **Updating later:** Launch the new AppImage, connect your PS5, and click **`Build & Push Update (eboot.bin + INI)`** in Section 3 (make sure the game is closed on PS5 first). Your `saves/` are never touched.
+3. **Recommended (FTP Deploy):** Connect to your PS5 (`ftpsrv` on port `2121`), select your decrypted Switch 2 dump folder (`exefs/` + `romfs/`), optionally choose a Cover image in **Section 2 (PS5 Layout & Art)**, keep **`.ffpkg` unchecked** for fast future updates, and click **Build + Deploy to PS5**.
+4. **Manual USB / ShadowMount Copy (`v0.1.6+`):** The output folder `out/PPSA99206-vulkan/` contains zero build intermediates or symlinks (build intermediates live in the sibling `.work-PPSA99206/` folder). You can copy `PPSA99206-vulkan/` cleanly to USB and mount it with ShadowMount — `eboot.bin` automatically detects `/app0/game/fefw.nup` and stores writable `saves/`, `logs/`, and `ObeliskChamber.ini` under `/data/fefw-ps5/`.
+5. **Updating later:** Launch the new AppImage, connect your PS5, and click **`Build & Push Update (eboot.bin + INI)`** in Section 3 (make sure the game is closed on PS5 first). Your `saves/` are never touched.
 
 ---
 

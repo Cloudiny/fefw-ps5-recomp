@@ -135,7 +135,9 @@ def build_ffpkg(
             if sp.is_file():
                 _link_or_copy(sp, stage_dir / "sce_sys" / sname)
 
-        ini_src = title_dir / INI_NAME
+        ini_src = title_dir / "ObeliskChamber.ini"
+        if not ini_src.is_file():
+            ini_src = title_dir / INI_NAME
         if ini_src.is_file():
             # Strip any dev xlate = listen://... line so the .ffpkg boots 100% offline.
             ini_lines = [
@@ -144,7 +146,10 @@ def build_ffpkg(
                 if not ln.strip().lower().startswith("xlate =")
                 and not ln.strip().lower().startswith("xlate=")
             ]
-            (stage_dir / INI_NAME).write_text("\n".join(ini_lines) + "\n", encoding="utf-8")
+            ini_text = "\n".join(ini_lines) + "\n"
+            (stage_dir / INI_NAME).write_text(ini_text, encoding="utf-8")
+            if INI_NAME != "ObeliskChamber.ini":
+                (stage_dir / "ObeliskChamber.ini").write_text(ini_text, encoding="utf-8")
 
         for skip_cand in (
             title_dir / "skip_fs.txt",
@@ -166,8 +171,10 @@ def build_ffpkg(
                 n_dlc = _link_or_copy_tree(game_dir / "dlc", stage_dir / "game" / "dlc")
                 romfs_desc += f" + dlc ({n_dlc} files)"
         else:
-            n_ex = _link_or_copy_tree(game_dir / "exefs", stage_dir / "game" / "exefs")
+            exefs_src = (title_dir / "game" / "exefs") if (title_dir / "game" / "exefs").is_dir() else (game_dir / "exefs")
+            n_ex = _link_or_copy_tree(exefs_src, stage_dir / "game" / "exefs")
 
+            fefw_nup = title_dir / "game" / "fefw.nup"
             resolved_romfs_bin = (
                 Path(romfs_bin)
                 if romfs_bin is not None
@@ -177,7 +184,10 @@ def build_ffpkg(
                     else (game_dir / "romfs" / "romfs.bin")
                 )
             )
-            if resolved_romfs_bin.is_file():
+            if fefw_nup.is_file() and fefw_nup.stat().st_size > 0:
+                _link_or_copy(fefw_nup, stage_dir / "game" / "fefw.nup")
+                romfs_desc = f"packed fefw.nup ({fefw_nup.stat().st_size / (1024**3):.2f} GiB)"
+            elif resolved_romfs_bin.is_file():
                 if resolved_romfs_bin.stat().st_size == 0:
                     raise ValueError(f"Empty RomFS image: {resolved_romfs_bin}")
                 _link_or_copy(resolved_romfs_bin, stage_dir / "game" / "romfs" / "romfs.bin")
@@ -186,7 +196,7 @@ def build_ffpkg(
                 n_rm = _link_or_copy_tree(game_dir / "romfs", stage_dir / "game" / "romfs")
                 romfs_desc = f"loose romfs ({n_rm} files)"
             else:
-                raise FileNotFoundError(f"Missing romfs.bin or romfs/ under {game_dir}")
+                raise FileNotFoundError(f"Missing fefw.nup, romfs.bin, or romfs/ under {game_dir}")
 
         for idx_cand in (
             Path(romfs_index) if romfs_index is not None else None,
@@ -198,49 +208,61 @@ def build_ffpkg(
                 _link_or_copy(idx_cand, stage_dir / "romfs-index.bin")
                 break
 
-        if shader_cache_dir is None and (title_dir / "shader_cache.preload.pack").is_file():
+        if shader_cache_dir is None and (title_dir / "shader_cache" / "spirv.preload.pack").is_file():
+            shader_cache_dir = title_dir / "shader_cache"
+        elif shader_cache_dir is None and (title_dir / "shader_cache.preload.pack").is_file():
             shader_cache_dir = title_dir
         if shader_cache_dir is not None:
             sc = Path(shader_cache_dir)
-            preload_pack = sc if (sc.is_file() and sc.name.endswith(".preload.pack")) else (sc / "shader_cache.preload.pack")
-            if not preload_pack.is_file():
-                preload_pack = sc.parent / "shader_cache.preload.pack"
-            if preload_pack.is_file():
-                sc_dst = stage_dir / "shader_cache"
-                sc_dst.mkdir(parents=True, exist_ok=True)
-                _link_or_copy(preload_pack, stage_dir / "shader_cache.preload.pack")
-                # nxrt ShaderCache::open() requires shader_cache/results.tsv alongside shader_cache.preload.pack!
-                tsv_cands = [
-                    sc / "results.tsv" if sc.is_dir() else sc.parent / "shader_cache" / "results.tsv",
-                    preload_pack.parent / "shader_cache" / "results.tsv",
-                    preload_pack.parent / "results.tsv",
-                    title_dir / "shader_cache" / "results.tsv",
-                ]
-                tsv_found = None
-                for cand in tsv_cands:
-                    if cand.is_file():
-                        _link_or_copy(cand, sc_dst / "results.tsv")
-                        tsv_found = cand
-                        break
-                if tsv_found is None:
-                    raise FileNotFoundError(
-                        f"Missing shader_cache/results.tsv required by nxrt alongside {preload_pack}"
-                    )
-                for extra_name in ("preload_order.txt", "programs.bin"):
-                    extra_src = tsv_found.parent / extra_name
-                    if extra_src.is_file():
-                        _link_or_copy(extra_src, sc_dst / extra_name)
+            fefw_pack = sc / "spirv.preload.pack"
+            fefw_tsv = sc / "spirv" / "results.tsv"
+            if fefw_pack.is_file() and fefw_tsv.is_file():
+                _link_or_copy(fefw_pack, stage_dir / "shader_cache" / "spirv.preload.pack")
+                _link_or_copy(fefw_tsv, stage_dir / "shader_cache" / "spirv" / "results.tsv")
                 log(
-                    f"[ffpkg] Bundled nxrt offline shader preload pack: {preload_pack.name} "
-                    f"({preload_pack.stat().st_size / (1024**2):.1f} MiB) + results.tsv"
+                    f"[ffpkg] Bundled FEFW offline shader preload pack: {fefw_pack.name} "
+                    f"({fefw_pack.stat().st_size / (1024**2):.1f} MiB) + spirv/results.tsv"
                 )
             else:
-                pack = sc if sc.is_file() else (sc / "shader-cache.pack")
-                if not pack.is_file():
-                    pack = title_dir / "shader-cache" / "shader-cache.pack"
-                if pack.is_file():
-                    _link_or_copy(pack, stage_dir / "shader-cache" / "shader-cache.pack")
-                    log(f"[ffpkg] Bundled offline shader pack: {pack.name} ({pack.stat().st_size / (1024**2):.1f} MiB)")
+                preload_pack = sc if (sc.is_file() and sc.name.endswith(".preload.pack")) else (sc / "shader_cache.preload.pack")
+                if not preload_pack.is_file():
+                    preload_pack = sc.parent / "shader_cache.preload.pack"
+                if preload_pack.is_file():
+                    sc_dst = stage_dir / "shader_cache"
+                    sc_dst.mkdir(parents=True, exist_ok=True)
+                    _link_or_copy(preload_pack, stage_dir / "shader_cache.preload.pack")
+                    # nxrt ShaderCache::open() requires shader_cache/results.tsv alongside shader_cache.preload.pack!
+                    tsv_cands = [
+                        sc / "results.tsv" if sc.is_dir() else sc.parent / "shader_cache" / "results.tsv",
+                        preload_pack.parent / "shader_cache" / "results.tsv",
+                        preload_pack.parent / "results.tsv",
+                        title_dir / "shader_cache" / "results.tsv",
+                    ]
+                    tsv_found = None
+                    for cand in tsv_cands:
+                        if cand.is_file():
+                            _link_or_copy(cand, sc_dst / "results.tsv")
+                            tsv_found = cand
+                            break
+                    if tsv_found is None:
+                        raise FileNotFoundError(
+                            f"Missing shader_cache/results.tsv required by nxrt alongside {preload_pack}"
+                        )
+                    for extra_name in ("preload_order.txt", "programs.bin"):
+                        extra_src = tsv_found.parent / extra_name
+                        if extra_src.is_file():
+                            _link_or_copy(extra_src, sc_dst / extra_name)
+                    log(
+                        f"[ffpkg] Bundled nxrt offline shader preload pack: {preload_pack.name} "
+                        f"({preload_pack.stat().st_size / (1024**2):.1f} MiB) + results.tsv"
+                    )
+                else:
+                    pack = sc if sc.is_file() else (sc / "shader-cache.pack")
+                    if not pack.is_file():
+                        pack = title_dir / "shader-cache" / "shader-cache.pack"
+                    if pack.is_file():
+                        _link_or_copy(pack, stage_dir / "shader-cache" / "shader-cache.pack")
+                        log(f"[ffpkg] Bundled offline shader pack: {pack.name} ({pack.stat().st_size / (1024**2):.1f} MiB)")
 
         mods_src = title_dir / "mods"
         if (mods_src / "manifest.tsv").is_file():

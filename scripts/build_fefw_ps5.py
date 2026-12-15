@@ -78,15 +78,16 @@ def stage_headers(work_dir: Path, storage_root: str = "/mnt/ext1") -> tuple[Path
     gen_dir.mkdir(parents=True, exist_ok=True)
 
     # Golden Rule §17.3: prefer bundled third_party/vulkan-headers/include, fallback to /usr/include/{vulkan,vk_video}
+    # Always copy real files (never Linux symlinks) so Windows/WSL2 DrvFS & USB copies never hit 0x80070780 (Issue #11).
     vk_inc_root = VK_HEADERS_INC if (VK_HEADERS_INC / "vulkan").is_dir() else Path("/usr/include")
     for sub in ("vulkan", "vk_video"):
         dst = stage_inc / sub
         src = vk_inc_root / sub
-        if src.is_dir() and not dst.exists():
-            try:
-                os.symlink(src, dst)
-            except OSError:
-                shutil.copytree(src, dst, copy_function=shutil.copyfile)
+        if src.is_dir():
+            if dst.is_symlink():
+                dst.unlink()
+            if not dst.exists():
+                shutil.copytree(src, dst, symlinks=False, copy_function=shutil.copyfile)
 
     # Generate config_keys.inc in pure Python (no external cmake dependency on Windows WSL2 / Linux)
     cfg_keys = gen_dir / "config_keys.inc"
