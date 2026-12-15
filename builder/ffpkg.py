@@ -120,8 +120,14 @@ def build_ffpkg(
         if not req.is_file():
             raise FileNotFoundError(f"Missing required PS5 title artifact for .ffpkg: {req}")
 
-    has_s2_layout = (game_dir / "program" / "1" / "exefs").is_dir()
-    if not has_s2_layout and not (game_dir / "exefs").is_dir():
+    fefw_nup = title_dir / "game" / "fefw.nup"
+    has_fefw_nup = (
+        fefw_nup.is_file()
+        and fefw_nup.stat().st_size > 0
+        and (title_dir / "game" / "exefs").is_dir()
+    )
+    has_s2_layout = (not has_fefw_nup) and (game_dir / "program" / "1" / "exefs").is_dir()
+    if not has_fefw_nup and not has_s2_layout and not (game_dir / "exefs").is_dir():
         raise FileNotFoundError(f"Game directory must contain exefs/ or program/1/exefs/: {game_dir}")
 
     with tempfile.TemporaryDirectory(dir=out_path.parent, prefix=".ffpkg-") as work:
@@ -160,7 +166,11 @@ def build_ffpkg(
                 log(f"[ffpkg] Bundled PS5 RADV skip_fs.txt ({skip_cand.name})")
                 break
 
-        if has_s2_layout:
+        if has_fefw_nup:
+            n_ex = _link_or_copy_tree(title_dir / "game" / "exefs", stage_dir / "game" / "exefs")
+            _link_or_copy(fefw_nup, stage_dir / "game" / "fefw.nup")
+            romfs_desc = f"packed fefw.nup ({fefw_nup.stat().st_size / (1024**3):.2f} GiB)"
+        elif has_s2_layout:
             n_ex = _link_or_copy_tree(game_dir / "program" / "1" / "exefs", stage_dir / "game" / "program" / "1" / "exefs")
             if (game_dir / "program" / "1" / "romfs").is_dir():
                 n_rm = _link_or_copy_tree(game_dir / "program" / "1" / "romfs", stage_dir / "game" / "program" / "1" / "romfs")
@@ -174,7 +184,6 @@ def build_ffpkg(
             exefs_src = (title_dir / "game" / "exefs") if (title_dir / "game" / "exefs").is_dir() else (game_dir / "exefs")
             n_ex = _link_or_copy_tree(exefs_src, stage_dir / "game" / "exefs")
 
-            fefw_nup = title_dir / "game" / "fefw.nup"
             resolved_romfs_bin = (
                 Path(romfs_bin)
                 if romfs_bin is not None
@@ -184,10 +193,7 @@ def build_ffpkg(
                     else (game_dir / "romfs" / "romfs.bin")
                 )
             )
-            if fefw_nup.is_file() and fefw_nup.stat().st_size > 0:
-                _link_or_copy(fefw_nup, stage_dir / "game" / "fefw.nup")
-                romfs_desc = f"packed fefw.nup ({fefw_nup.stat().st_size / (1024**3):.2f} GiB)"
-            elif resolved_romfs_bin.is_file():
+            if resolved_romfs_bin.is_file():
                 if resolved_romfs_bin.stat().st_size == 0:
                     raise ValueError(f"Empty RomFS image: {resolved_romfs_bin}")
                 _link_or_copy(resolved_romfs_bin, stage_dir / "game" / "romfs" / "romfs.bin")

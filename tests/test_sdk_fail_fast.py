@@ -95,3 +95,64 @@ def test_readme_documents_dotnet10() -> None:
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert "dotnet-runtime-10.0" in readme
     assert "dotnet-runtime-8.0" not in readme
+
+
+def test_ffpkg_prioritizes_monolithic_fefw_nup_over_switch2_loose_romfs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #12 follow-up: never copy 252k loose RomFS files when title_dir/game/fefw.nup exists."""
+    from builder import ffpkg
+
+    title_dir = tmp_path / "PPSA99206-vulkan"
+    (title_dir / "sce_module").mkdir(parents=True)
+    (title_dir / "sce_sys").mkdir(parents=True)
+    (title_dir / "game" / "exefs").mkdir(parents=True)
+    (title_dir / "shader_cache" / "spirv").mkdir(parents=True)
+    (title_dir / "eboot.bin").write_bytes(b"eboot")
+    (title_dir / "sce_module" / "libc.prx").write_bytes(b"libc")
+    (title_dir / "sce_sys" / "param.json").write_text("{}", encoding="utf-8")
+    (title_dir / "ObeliskChamber.ini").write_text("[fs]\nromfs = /mnt/ext1/fefw-ps5/game/fefw.nup\n", encoding="utf-8")
+    (title_dir / "game" / "exefs" / "main").write_bytes(b"main")
+    (title_dir / "game" / "fefw.nup").write_bytes(b"NUP1" + b"\x00" * 1024)
+    (title_dir / "shader_cache" / "spirv.preload.pack").write_bytes(b"NXSPACK1")
+    (title_dir / "shader_cache" / "spirv" / "results.tsv").write_text("ok\n", encoding="utf-8")
+
+    # Simulate BOTH Switch 2 program/1/ AND updates/131072/ layouts (neither should be walked!)
+    for layout in ("program1", "updates"):
+        game_dir = tmp_path / f"dump_{layout}"
+        if layout == "program1":
+            (game_dir / "program" / "1" / "exefs").mkdir(parents=True)
+            (game_dir / "program" / "1" / "romfs").mkdir(parents=True)
+            (game_dir / "program" / "1" / "romfs" / "loose_should_not_be_copied.bin").write_bytes(b"x")
+        else:
+            (game_dir / "updates" / "131072" / "exefs").mkdir(parents=True)
+            (game_dir / "updates" / "131072" / "romfs").mkdir(parents=True)
+
+        staged_files: list[str] = []
+        fake_dll = tmp_path / "UFS2Tool.dll"
+        fake_dll.write_bytes(b"dll")
+        monkeypatch.setattr(ffpkg, "resolve_ufs2tool_dll", lambda: fake_dll)
+        monkeypatch.setattr(ffpkg.shutil, "which", lambda name: "/usr/bin/dotnet")
+
+        def _fake_run(cmd, **_kw):
+            import subprocess as _sp
+
+            if "newfs" in cmd:
+                stage_root = Path(cmd[-2])
+                out_img = Path(cmd[-1])
+                staged_files.extend(
+                    sorted(p.relative_to(stage_root).as_posix() for p in stage_root.rglob("*") if p.is_file())
+                )
+                out_img.write_bytes(b"FFPKG")
+                return _sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+            return _sp.CompletedProcess(cmd, 0, stdout="filesystem is clean\n", stderr="")
+
+        monkeypatch.setattr(ffpkg.subprocess, "run", _fake_run)
+        out_pkg = tmp_path / f"out_{layout}.ffpkg"
+        ffpkg.build_ffpkg(title_dir, game_dir=game_dir, out_ffpkg=out_pkg)
+        assert out_pkg.is_file()
+        assert "game/fefw.nup" in staged_files
+        assert "game/exefs/main" in staged_files
+        assert "shader_cache/spirv.preload.pack" in staged_files
+        assert "shader_cache/spirv/results.tsv" in staged_files
+        assert not any("loose_should_not_be_copied" in f for f in staged_files)
