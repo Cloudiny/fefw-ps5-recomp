@@ -252,19 +252,102 @@ def main() -> int:
         if rel.startswith("testtools/") or rel in SKIP_RUNTIME_SRC:
             continue
         if rel == "services/fs_volume.cpp":
-            # PS5 FreeBSD sandbox: std::filesystem::relative() returns "." on save commit
-            # (causing "fs: commit: moving . failed: Invalid argument" and deleting saves).
-            # Stage a PS5-patched copy using lexically_relative() without touching upstream.
+            # PS5 FreeBSD libc++: BOTH std::filesystem::recursive_directory_iterator and
+            # std::filesystem::relative() return "." artifacts on save commit, causing
+            # "fs: commit: moving . failed: Invalid argument" and dropping saves (#4).
+            # Stage a PS5-patched copy using iterative directory_iterator + filename()
+            # (proven working on PS5) without touching third_party/upstream/.
             raw = p.read_text(encoding="utf-8")
-            patched = raw.replace(
-                "stdfs::relative(it->path(), wf, e2)",
-                "it->path().lexically_relative(wf)",
-            ).replace(
-                "stdfs::relative(it->path(), s.work, e2)",
-                "it->path().lexically_relative(s.work)",
+            old_move = """    if (stdfs::exists(wf, ec)) {
+        for (stdfs::recursive_directory_iterator it(wf, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code e2;
+            (it->is_directory(e2) ? dirs : files).push_back(stdfs::relative(it->path(), wf, e2));
+        }
+        if (ec) return -1;
+    }"""
+            new_move = """    if (stdfs::exists(wf, ec)) {
+        std::vector<std::pair<stdfs::path, stdfs::path>> stack;
+        stack.emplace_back(wf, stdfs::path());
+        while (!stack.empty() && !ec) {
+            auto cur_pair = std::move(stack.back());
+            stack.pop_back();
+            for (stdfs::directory_iterator it(cur_pair.first, ec), end; !ec && it != end; it.increment(ec)) {
+                const stdfs::path fn = it->path().filename();
+                const std::string fn_s = to_u8(fn);
+                if (fn_s.empty() || fn_s == "." || fn_s == "..") continue;
+                const stdfs::path rel_p = cur_pair.second.empty() ? fn : (cur_pair.second / fn);
+                std::error_code e2;
+                if (it->is_directory(e2)) {
+                    dirs.push_back(rel_p);
+                    stack.emplace_back(cur_pair.first / fn, rel_p);
+                } else {
+                    files.push_back(rel_p);
+                }
+            }
+        }
+        if (ec) return -1;
+    }"""
+            old_commit = """    for (stdfs::recursive_directory_iterator it = have_work ? stdfs::recursive_directory_iterator(s.work, ec) : stdfs::recursive_directory_iterator(), end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        const std::string rel = to_u8(stdfs::relative(it->path(), s.work, e2));
+        if (e2 || rel.empty()) {
+            ec = e2 ? e2 : std::make_error_code(std::errc::invalid_argument);
+            break;
+        }
+        std::string g = rel;
+        std::replace(g.begin(), g.end(), '\\\\', '/');
+        if (it->is_directory(e2)) {
+            dirs.push_back(g);
+        } else {
+            files.push_back(g);
+            HANDLE h = CreateFileW(it->path().c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                FlushFileBuffers(h);
+                CloseHandle(h);
+            }
+        }
+    }"""
+            new_commit = """    if (have_work && !ec) {
+        std::vector<std::pair<stdfs::path, std::string>> stack;
+        stack.emplace_back(s.work, std::string());
+        while (!stack.empty() && !ec) {
+            auto cur_pair = std::move(stack.back());
+            stack.pop_back();
+            for (stdfs::directory_iterator it(cur_pair.first, ec), end; !ec && it != end; it.increment(ec)) {
+                const stdfs::path fn = it->path().filename();
+                const std::string fn_s = to_u8(fn);
+                if (fn_s.empty() || fn_s == "." || fn_s == "..") continue;
+                std::string g = cur_pair.second.empty() ? fn_s : (cur_pair.second + "/" + fn_s);
+                std::replace(g.begin(), g.end(), '\\\\', '/');
+                std::error_code e2;
+                const stdfs::path full = cur_pair.first / fn;
+                if (it->is_directory(e2)) {
+                    dirs.push_back(g);
+                    stack.emplace_back(full, g);
+                } else {
+                    files.push_back(g);
+                    HANDLE h = CreateFileW(full.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+                    if (h != INVALID_HANDLE_VALUE) {
+                        FlushFileBuffers(h);
+                        CloseHandle(h);
+                    }
+                }
+            }
+        }
+    }"""
+            old_replay = "        if (line[0] == 'W' || line[0] == 'R' || work.empty() || root.empty()) continue;"
+            new_replay = (
+                "        if (line[0] == 'W' || line[0] == 'R' || work.empty() || root.empty()) continue;\n"
+                "        if (arg.empty() || arg == \".\" || arg == \"..\") continue;"
             )
-            if patched == raw or "stdfs::relative(" in patched:
-                raise RuntimeError("Failed to patch stdfs::relative() -> lexically_relative() in fs_volume.cpp")
+            if old_move not in raw or old_commit not in raw or old_replay not in raw:
+                raise RuntimeError("Failed to match fs_volume.cpp PS5 patch blocks")
+            patched = (
+                raw.replace(old_replay, new_replay, 1)
+                .replace(old_move, new_move, 1)
+                .replace(old_commit, new_commit, 1)
+            )
             staged_fs = gen_dir / "fs_volume_ps5.cpp"
             if not staged_fs.is_file() or staged_fs.read_text(encoding="utf-8") != patched:
                 staged_fs.write_text(patched, encoding="utf-8")
