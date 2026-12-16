@@ -405,3 +405,41 @@ int main() {
         assert res.returncode == 0, f"Compile ({label}) failed: {res.stderr}"
         run_res = subprocess.run([str(out_bin)], capture_output=True, text=True)
         assert run_res.returncode == 0, f"Run ({label}) failed: {run_res.stderr}"
+
+
+def test_fast_update_routes_to_wsl_on_windows() -> None:
+    """Issue #14 (v0.1.11): Build & Push Update must route through wsl_backend on Windows and forward eboot_only."""
+    repo = Path(__file__).resolve().parents[1]
+    gui_py = (repo / "builder" / "gui.py").read_text(encoding="utf-8")
+    idx = gui_py.index("def _on_build_and_push_update")
+    fn_body = gui_py[idx : idx + 3200]
+    assert 'if os.name == "nt" and wsl_backend is not None:' in fn_body
+    assert "wsl_backend.run_wsl_build(" in fn_body
+    assert "eboot_only=True" in fn_body
+    assert "artwork_opts.cover_image if artwork_opts is not None else None" in gui_py
+
+    wsl_entry_py = (repo / "builder" / "wsl_entry.py").read_text(encoding="utf-8")
+    assert 'eboot_only=bool(options.get("eboot_only", False))' in wsl_entry_py
+
+
+def test_ftp_detect_ignores_zero_byte_size_reply() -> None:
+    """Issue #11 (v0.1.11): FTP servers returning '213 0' for missing files must not trigger false /mnt/ext1 detection."""
+    from builder import ftp_deploy
+
+    class _ZeroOnMissingFTP:
+        def connect(self, *_a, **_k): pass
+        def login(self, *_a, **_k): pass
+        def set_pasv(self, *_a, **_k): pass
+        def quit(self): pass
+        def size(self, path: str):
+            if path.startswith("/data/homebrew/PPSA99206/eboot.bin"):
+                return 190764269
+            if path.startswith("/data/homebrew/PPSA99206/sce_sys/param.json"):
+                return 1070
+            return 0  # Simulates PS5 FTP server replying "213 0" for missing /mnt/ext1 files
+
+    info = ftp_deploy.detect_installed_title("10.0.0.195", 2121, ftp_factory=_ZeroOnMissingFTP)
+    assert info is not None
+    assert info.storage_root == "/data"
+    assert info.has_eboot is True
+    assert info.has_ffpkg is False

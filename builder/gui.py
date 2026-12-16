@@ -3296,6 +3296,8 @@ def _build_qt_classes() -> Any:
                 game_source = Path(game_txt).expanduser()
             elif (title_dir / "game" / "exefs" / "main").is_file():
                 game_source = title_dir / "game"
+            elif (title_dir.parent / f".work-{TITLE_ID}" / "exefs" / "main").is_file():
+                game_source = title_dir.parent / f".work-{TITLE_ID}"
             elif (title_dir / ".work" / "exefs" / "main").is_file():
                 game_source = title_dir / ".work"
             else:
@@ -3323,20 +3325,37 @@ def _build_qt_classes() -> Any:
                         target_root = detected.storage_root
                         emit(10, f"[ps5] Found {TITLE_ID} at {detected.title_root}")
                 emit(15, f"[update] Rebuilding eboot.bin + INI (skipping RomFS/shaders/artwork)...")
-                run_build_pipeline(
-                    game_dir=game_source,
-                    title_dir=title_dir,
-                    res=res,
-                    hz=hz,
-                    frame_gen="off",
-                    fps_hud=fps_hud,
-                    fps_hud_pos=hud_pos,
-                    storage_root=target_root,
-                    include_prompts=False,
-                    include_shaders=False,
-                    eboot_only=True,
-                    log_cb=lambda m: emit(55, m),
-                )
+                if os.name == "nt" and wsl_backend is not None:
+                    wsl_backend.run_wsl_build(
+                        game_dir=game_source,
+                        title_dir=title_dir,
+                        res=res,
+                        hz=hz,
+                        frame_gen="off",
+                        fps_hud=fps_hud,
+                        fps_hud_pos=hud_pos,
+                        storage_root=target_root,
+                        include_prompts=False,
+                        include_shaders=False,
+                        eboot_only=True,
+                        pack_ffpkg=False,
+                        progress_cb=emit,
+                    )
+                else:
+                    run_build_pipeline(
+                        game_dir=game_source,
+                        title_dir=title_dir,
+                        res=res,
+                        hz=hz,
+                        frame_gen="off",
+                        fps_hud=fps_hud,
+                        fps_hud_pos=hud_pos,
+                        storage_root=target_root,
+                        include_prompts=False,
+                        include_shaders=False,
+                        eboot_only=True,
+                        log_cb=lambda m: emit(55, m),
+                    )
                 emit(80, f"[ftp] Pushing eboot.bin + INI update to {host}:{port} ({target_root})...")
                 return deploy_title_update(
                     host,
@@ -3777,8 +3796,8 @@ def _build_qt_classes() -> Any:
                         include_prompts=True,
                         prompts_layout=layout,
                         include_shaders=include_shaders,
-                        cover_image=artwork_opts.cover_image,
-                        logo_image=artwork_opts.logo_image,
+                        cover_image=artwork_opts.cover_image if artwork_opts is not None else None,
+                        logo_image=artwork_opts.logo_image if artwork_opts is not None else None,
                         pack_ffpkg=use_ffpkg,
                         out_ffpkg=ffpkg_target,
                         progress_cb=emit,

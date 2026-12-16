@@ -257,7 +257,11 @@ class InstalledTitleInfo:
 def _ftp_size_quiet(ftp: Any, path: str) -> int | None:
     try:
         sz = ftp.size(path)
-        return int(sz) if sz is not None else None
+        if sz is None:
+            return None
+        val = int(sz)
+        # Some PS5 FTP servers reply "213 0" for missing files instead of 550; real artifacts are never 0 B.
+        return val if val > 0 else None
     except Exception:  # noqa: BLE001
         return None
 

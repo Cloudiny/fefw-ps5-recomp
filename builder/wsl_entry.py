@@ -245,6 +245,7 @@ def dispatch(action: str, options: dict[str, Any]) -> Any:
         artwork_options=_artwork_options_from_dict(options),
         keys_path=options.get("keys_path"),
         build_ffpkg_out=ffpkg_target,
+        eboot_only=bool(options.get("eboot_only", False)),
         log_cb=_log_build,
     )
 
