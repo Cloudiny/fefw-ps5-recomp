@@ -338,6 +338,10 @@ def test_ps5_win32_utf8_paths_and_ptbr_lang(tmp_path: Path) -> None:
     assert "case 22: return 0x0c0cu;" in win_h
     overlay_cpp = (repo / "ps5" / "fefw_overlay_ps5.cpp").read_text(encoding="utf-8")
     assert '"pt-BR"' in overlay_cpp
+    assert "request_screenshot" in overlay_cpp
+    build_py = (repo / "scripts" / "build_fefw_ps5.py").read_text(encoding="utf-8")
+    assert "PS5_DIR" not in build_py
+    assert 'PROJECT_ROOT / "ps5"' in build_py
 
     m = re.search(
         r"(static inline size_t _w32_utf8_decode_one\(.*?static inline void _w32_wide_to_norm\(.*?\n\})",

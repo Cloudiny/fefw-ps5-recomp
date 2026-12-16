@@ -208,42 +208,106 @@ void warp_mouse(float, float) {}
 void set_text_input(bool) {}
 bool relative_mouse_is_raw() { return false; }
 
+extern "C" {
+extern const char *fefw_ps5_writable_root(void);
+}
+
 bool gamepad_poll(uint32_t id, GamepadRaw *out) {
-    if ((id != 0 && id != 1) || !out || g_pad_handle < 0) return false;
+    if ((id != 0 && id != 1) || !out) return false;
 #ifdef __PROSPERO__
+    *out = GamepadRaw{};
+    bool hw_ok = false;
     Ps5PadData pd{};
-    if (scePadReadState(g_pad_handle, &pd) != 0 || !pd.connected) return false;
-    if (!g_motion_enabled) {
-        uint64_t now = ticks_ns();
-        if (now - g_last_motion_retry_ns >= 500000000ULL) {
-            g_last_motion_retry_ns = now;
-            g_motion_enabled = (scePadSetMotionSensorState(g_pad_handle, 1) == 0);
+    if (g_pad_handle >= 0 && scePadReadState(g_pad_handle, &pd) == 0 && pd.connected) {
+        hw_ok = true;
+        if (!g_motion_enabled) {
+            uint64_t now = ticks_ns();
+            if (now - g_last_motion_retry_ns >= 500000000ULL) {
+                g_last_motion_retry_ns = now;
+                g_motion_enabled = (scePadSetMotionSensorState(g_pad_handle, 1) == 0);
+            }
+        }
+        uint32_t b = 0;
+        const uint32_t s = pd.buttons;
+        if (s & 0x00004000u) b |= (1u << 0);  /* CROSS -> SOUTH */
+        if (s & 0x00002000u) b |= (1u << 1);  /* CIRCLE -> EAST */
+        if (s & 0x00008000u) b |= (1u << 2);  /* SQUARE -> WEST */
+        if (s & 0x00001000u) b |= (1u << 3);  /* TRIANGLE -> NORTH */
+        if (s & 0x00100000u) b |= (1u << 4);  /* TOUCHPAD -> BACK */
+        if (s & 0x00000008u) b |= (1u << 6);  /* OPTIONS -> START */
+        if (s & 0x00000002u) b |= (1u << 7);  /* L3 */
+        if (s & 0x00000004u) b |= (1u << 8);  /* R3 */
+        if (s & 0x00000400u) b |= (1u << 9);  /* L1 */
+        if (s & 0x00000800u) b |= (1u << 10); /* R1 */
+        if (s & 0x00000010u) b |= (1u << 11); /* UP */
+        if (s & 0x00000040u) b |= (1u << 12); /* DOWN */
+        if (s & 0x00000080u) b |= (1u << 13); /* LEFT */
+        if (s & 0x00000020u) b |= (1u << 14); /* RIGHT */
+        out->buttons = b;
+        out->axes[0] = u8_axis_to_i16(pd.lx);
+        out->axes[1] = u8_axis_to_i16(pd.ly);
+        out->axes[2] = u8_axis_to_i16(pd.rx);
+        out->axes[3] = u8_axis_to_i16(pd.ry);
+        out->axes[4] = static_cast<int16_t>((static_cast<uint32_t>(pd.l2) * 32767u) / 255u);
+        out->axes[5] = static_cast<int16_t>((static_cast<uint32_t>(pd.r2) * 32767u) / 255u);
+    }
+
+    /* Autonomous test harness input injection via <writable_root>/cmd_input.txt (works even if DualSense sleeps) */
+    static bool s_cmd_seen = false;
+    {
+        static uint64_t s_last_poll_ns = 0;
+        static uint64_t s_hold_until_ns = 0;
+        static uint32_t s_hold_btn = 0;
+        static int16_t s_hold_lx = 0, s_hold_ly = 0;
+        const uint64_t now_ns = ticks_ns();
+        if (now_ns >= s_hold_until_ns && (now_ns - s_last_poll_ns) >= 30000000ULL) {
+            s_last_poll_ns = now_ns;
+            s_hold_btn = 0; s_hold_lx = 0; s_hold_ly = 0;
+            char cmd_path[256];
+            std::snprintf(cmd_path, sizeof(cmd_path), "%s/cmd_input.txt", fefw_ps5_writable_root());
+            FILE *fp = std::fopen(cmd_path, "r");
+            if (fp) {
+                s_cmd_seen = true;
+                char line[128] = {};
+                if (std::fgets(line, sizeof(line), fp)) {
+                    char cmd[32] = {};
+                    int a1 = 100, a2 = 0, a3 = 0;
+                    int n = std::sscanf(line, "%31s %d %d %d", cmd, &a1, &a2, &a3);
+                    if (n >= 1) {
+                        uint64_t ms = (a1 > 0 && a1 < 10000) ? static_cast<uint64_t>(a1) : 120ULL;
+                        if (std::strcmp(cmd, "CROSS") == 0 || std::strcmp(cmd, "B") == 0) s_hold_btn = (1u << 0);
+                        else if (std::strcmp(cmd, "CIRCLE") == 0 || std::strcmp(cmd, "A") == 0) s_hold_btn = (1u << 1);
+                        else if (std::strcmp(cmd, "SQUARE") == 0 || std::strcmp(cmd, "Y") == 0) s_hold_btn = (1u << 2);
+                        else if (std::strcmp(cmd, "TRIANGLE") == 0 || std::strcmp(cmd, "X") == 0) s_hold_btn = (1u << 3);
+                        else if (std::strcmp(cmd, "TOUCHPAD") == 0 || std::strcmp(cmd, "MINUS") == 0) s_hold_btn = (1u << 4);
+                        else if (std::strcmp(cmd, "OPTIONS") == 0 || std::strcmp(cmd, "PLUS") == 0) s_hold_btn = (1u << 6);
+                        else if (std::strcmp(cmd, "L3") == 0) s_hold_btn = (1u << 7);
+                        else if (std::strcmp(cmd, "R3") == 0) s_hold_btn = (1u << 8);
+                        else if (std::strcmp(cmd, "L1") == 0) s_hold_btn = (1u << 9);
+                        else if (std::strcmp(cmd, "R1") == 0) s_hold_btn = (1u << 10);
+                        else if (std::strcmp(cmd, "UP") == 0) s_hold_btn = (1u << 11);
+                        else if (std::strcmp(cmd, "DOWN") == 0) s_hold_btn = (1u << 12);
+                        else if (std::strcmp(cmd, "LEFT") == 0) s_hold_btn = (1u << 13);
+                        else if (std::strcmp(cmd, "RIGHT") == 0) s_hold_btn = (1u << 14);
+                        else if (std::strcmp(cmd, "LSTICK") == 0 && n >= 3) {
+                            s_hold_lx = static_cast<int16_t>(a1 < -32767 ? -32767 : (a1 > 32767 ? 32767 : a1));
+                            s_hold_ly = static_cast<int16_t>(a2 < -32767 ? -32767 : (a2 > 32767 ? 32767 : a2));
+                            ms = (n >= 4 && a3 > 0) ? static_cast<uint64_t>(a3) : 500ULL;
+                        }
+                        s_hold_until_ns = now_ns + ms * 1000000ULL;
+                    }
+                }
+                std::fclose(fp);
+                ::unlink(cmd_path);
+            }
+        }
+        if (now_ns < s_hold_until_ns) {
+            out->buttons |= s_hold_btn;
+            if (s_hold_lx) out->axes[0] = s_hold_lx;
+            if (s_hold_ly) out->axes[1] = s_hold_ly;
         }
     }
-    uint32_t b = 0;
-    const uint32_t s = pd.buttons;
-    if (s & 0x00004000u) b |= (1u << 0);  /* CROSS -> SOUTH */
-    if (s & 0x00002000u) b |= (1u << 1);  /* CIRCLE -> EAST */
-    if (s & 0x00008000u) b |= (1u << 2);  /* SQUARE -> WEST */
-    if (s & 0x00001000u) b |= (1u << 3);  /* TRIANGLE -> NORTH */
-    if (s & 0x00100000u) b |= (1u << 4);  /* TOUCHPAD -> BACK */
-    if (s & 0x00000008u) b |= (1u << 6);  /* OPTIONS -> START */
-    if (s & 0x00000002u) b |= (1u << 7);  /* L3 */
-    if (s & 0x00000004u) b |= (1u << 8);  /* R3 */
-    if (s & 0x00000400u) b |= (1u << 9);  /* L1 */
-    if (s & 0x00000800u) b |= (1u << 10); /* R1 */
-    if (s & 0x00000010u) b |= (1u << 11); /* UP */
-    if (s & 0x00000040u) b |= (1u << 12); /* DOWN */
-    if (s & 0x00000080u) b |= (1u << 13); /* LEFT */
-    if (s & 0x00000020u) b |= (1u << 14); /* RIGHT */
-    out->buttons = b;
-    out->axes[0] = u8_axis_to_i16(pd.lx);
-    out->axes[1] = u8_axis_to_i16(pd.ly);
-    out->axes[2] = u8_axis_to_i16(pd.rx);
-    out->axes[3] = u8_axis_to_i16(pd.ry);
-    out->axes[4] = static_cast<int16_t>((static_cast<uint32_t>(pd.l2) * 32767u) / 255u);
-    out->axes[5] = static_cast<int16_t>((static_cast<uint32_t>(pd.r2) * 32767u) / 255u);
-    return true;
+    return hw_ok || s_cmd_seen;
 #else
     return false;
 #endif
@@ -282,7 +346,7 @@ int pump_events(bool, int) {
 #ifdef __PROSPERO__
     announce_dualsense_if_needed();
     GamepadRaw raw{};
-    if (g_pad_handle >= 0 && gamepad_poll(1, &raw)) {
+    if (gamepad_poll(1, &raw)) {
         uint32_t diff = raw.buttons ^ g_prev_buttons;
         if (diff != 0) {
             const uint64_t ts = ticks_ns();

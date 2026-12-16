@@ -96,15 +96,50 @@ Expected layout in `~/ps5-kit`:
 
 ### 3. Run the Desktop Builder (`PS5FefwBuilder`)
 
-1. Download **`PS5FefwBuilder-v0.1.9-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases) (or launch directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** on Windows 10/11 & Linux).
+1. Download **`PS5FefwBuilder-v0.1.10-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases) (or launch directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** on Windows 10/11 & Linux).
 2. Make it executable and launch:
    ```bash
-   chmod +x PS5FefwBuilder-v0.1.9-linux-x64.AppImage
-   ./PS5FefwBuilder-v0.1.9-linux-x64.AppImage
+   chmod +x PS5FefwBuilder-v0.1.10-linux-x64.AppImage
+   ./PS5FefwBuilder-v0.1.10-linux-x64.AppImage
    ```
 3. **Recommended (FTP Deploy):** Connect to your PS5 (`ftpsrv` on port `2121`), select your decrypted Switch 2 dump folder (`exefs/` + `romfs/`), optionally choose a Cover image in **Section 2 (PS5 Layout & Art)**, keep **`.ffpkg` unchecked** for fast future updates, and click **Build + Deploy to PS5**.
 4. **Manual USB / ShadowMount Copy (`v0.1.6+`):** The output folder `out/PPSA99206-vulkan/` contains zero build intermediates or symlinks (build intermediates live in the sibling `.work-PPSA99206/` folder). You can copy `PPSA99206-vulkan/` cleanly to USB and mount it with ShadowMount — `eboot.bin` automatically detects `/app0/game/fefw.nup` and stores writable `saves/`, `logs/`, and `ObeliskChamber.ini` under `/data/fefw-ps5/`.
 5. **Updating later:** Launch the new AppImage, connect your PS5, and click **`Build & Push Update (eboot.bin + INI)`** in Section 3 (make sure the game is closed on PS5 first). Your `saves/` are never touched.
+
+---
+
+## Installing Translation & Custom RomFS Mods (`v0.1.10+`)
+
+The PS5 runtime natively overlays loose RomFS mod files on top of the monolithic `game/fefw.nup` — **no need to unpack or repack `fefw.nup` or edit `Fs.bin.zst`**.
+
+1. **Copy the mod's `romfs/` folder to your PS5 via FTP:**
+   - **Loose Files / FTP install:**
+     ```text
+     /mnt/ext1/fefw-ps5/mods/<ModName>/romfs/...
+     ```
+     *(Replace `/mnt/ext1` with `/data` or `/mnt/usb0` if you installed to another storage root. Emulator-style Title ID folders such as `mods/04007EF01F8AE000/<ModName>/romfs/...`, uppercase `RomFS/`, and accented/UTF-8 names like `Tradução PT-BR` are all supported automatically.)*
+   - **`.ffpkg` / USB ShadowMount install:**
+     ```text
+     /data/fefw-ps5/mods/<ModName>/romfs/...
+     ```
+   - Example for a `pt-BR` translation replacing English text (`Msg/USen/`):
+     ```text
+     /mnt/ext1/fefw-ps5/mods/Traducao PT-BR/romfs/Msg/USen/System.msbt.zst
+     /mnt/ext1/fefw-ps5/mods/Traducao PT-BR/romfs/Msg/USen/Tutorial.msbt.zst
+     /mnt/ext1/fefw-ps5/mods/Traducao PT-BR/romfs/Msg/USen/0_ISM_c01.msbt.zst
+     ...
+     ```
+2. **Match the game's active language to the folder the translation replaces:**
+   > [!IMPORTANT]
+   > Most fan translations (including `pt-BR`) overwrite the **US English** files inside `romfs/Msg/USen/`. If your PS5 system language is set to Portuguese or another language, open the **PS5 Control Deck** (`L1 + R1 + OPTIONS`), set **Language (Restart)** to **`English (US)`**, and restart the game so it reads `Msg/USen/` (and your translated overlay files).
+3. **Verify the mod loaded:**
+   Check `<data_root>/logs/fefw_boot.log` after launching — you should see:
+   ```text
+   mods: Traducao PT-BR: RomFS from /mnt/ext1/fefw-ps5/mods/Traducao PT-BR/romfs
+   fs: romfs overlay '/mnt/ext1/fefw-ps5/mods/Traducao PT-BR/romfs': <N> files
+   mods: 1 RomFS mod(s), <N> files from mods
+   ```
+   *(To temporarily disable a mod without deleting it, rename its folder to start with `_` or `-`, e.g. `_Traducao PT-BR`.)*
 
 ---
 
@@ -114,7 +149,7 @@ Expected layout in `~/ps5-kit`:
 git clone https://github.com/Cloudiny/fefw-ps5-recomp.git
 cd fefw-ps5-recomp
 python3 scripts/make_appimage.py
-./out/PS5FefwBuilder-v0.1.0-linux-x64.AppImage
+./out/PS5FefwBuilder-v0.1.10-linux-x64.AppImage
 ```
 
 ---

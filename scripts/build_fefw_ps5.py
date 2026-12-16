@@ -402,8 +402,9 @@ def main() -> int:
     import hashlib as _hashlib
     obj_root.mkdir(parents=True, exist_ok=True)
     sig_h = _hashlib.sha256("\0".join(common_flags).encode("utf-8"))
-    for hdr in sorted(PS5_DIR.rglob("*.h")):
-        sig_h.update(hdr.relative_to(PS5_DIR).as_posix().encode("utf-8"))
+    ps5_hdr_root = PROJECT_ROOT / "ps5"
+    for hdr in sorted(ps5_hdr_root.rglob("*.h")):
+        sig_h.update(hdr.relative_to(ps5_hdr_root).as_posix().encode("utf-8"))
         sig_h.update(hdr.read_bytes())
     flags_sig = sig_h.hexdigest()
     flags_stamp = obj_root / ".flags.sha256"

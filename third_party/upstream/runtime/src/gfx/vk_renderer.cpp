@@ -268,6 +268,97 @@ void wait_screenshot_writes() {
 }
 
 bool save_png_rgba(const std::string& path, const uint8_t* rgba, uint32_t w, uint32_t h) {
+#ifdef __PROSPERO__
+    if (!rgba || !w || !h) return false;
+    /* Downscale 4K -> 1080p (2x box) for instant PS5 write + fast FTP download */
+    uint32_t ow = w, oh = h;
+    std::vector<uint8_t> scaled;
+    const uint8_t* src = rgba;
+    if (w >= 2560 && (w & 1u) == 0 && (h & 1u) == 0) {
+        ow = w / 2; oh = h / 2;
+        scaled.resize(static_cast<size_t>(ow) * oh * 3);
+        for (uint32_t y = 0; y < oh; ++y) {
+            const uint8_t* r0 = rgba + static_cast<size_t>(y * 2) * w * 4;
+            uint8_t* dst = scaled.data() + static_cast<size_t>(y) * ow * 3;
+            for (uint32_t x = 0; x < ow; ++x) {
+                dst[x * 3 + 0] = r0[x * 8 + 0];
+                dst[x * 3 + 1] = r0[x * 8 + 1];
+                dst[x * 3 + 2] = r0[x * 8 + 2];
+            }
+        }
+        src = scaled.data();
+    } else {
+        scaled.resize(static_cast<size_t>(ow) * oh * 3);
+        for (size_t i = 0, n = static_cast<size_t>(ow) * oh; i < n; ++i) {
+            scaled[i * 3 + 0] = rgba[i * 4 + 0];
+            scaled[i * 3 + 1] = rgba[i * 4 + 1];
+            scaled[i * 3 + 2] = rgba[i * 4 + 2];
+        }
+        src = scaled.data();
+    }
+    auto crc32_fn = [](const uint8_t* p, size_t n) -> uint32_t {
+        uint32_t c = 0xFFFFFFFFu;
+        for (size_t i = 0; i < n; ++i) {
+            c ^= p[i];
+            for (int b = 0; b < 8; ++b) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        }
+        return ~c;
+    };
+    auto be32 = [](std::vector<uint8_t>& out, uint32_t v) {
+        out.push_back(static_cast<uint8_t>(v >> 24)); out.push_back(static_cast<uint8_t>(v >> 16));
+        out.push_back(static_cast<uint8_t>(v >> 8));  out.push_back(static_cast<uint8_t>(v));
+    };
+    auto chunk = [&](std::vector<uint8_t>& out, const char tag[4], const uint8_t* data, uint32_t len) {
+        be32(out, len);
+        const size_t start = out.size();
+        out.insert(out.end(), tag, tag + 4);
+        if (len) out.insert(out.end(), data, data + len);
+        be32(out, crc32_fn(out.data() + start, 4 + len));
+    };
+    const uint32_t row_bytes = 1 + ow * 3;
+    std::vector<uint8_t> raw(static_cast<size_t>(row_bytes) * oh);
+    for (uint32_t y = 0; y < oh; ++y) {
+        raw[static_cast<size_t>(y) * row_bytes] = 0;
+        std::memcpy(raw.data() + static_cast<size_t>(y) * row_bytes + 1,
+                    src + static_cast<size_t>(y) * ow * 3, ow * 3);
+    }
+    /* Stored zlib stream (RFC 1950 + stored DEFLATE blocks) */
+    std::vector<uint8_t> z;
+    z.reserve(raw.size() + (raw.size() / 65535 + 2) * 5 + 8);
+    z.push_back(0x78); z.push_back(0x01);
+    uint32_t s1 = 1, s2 = 0;
+    for (size_t off = 0; off < raw.size(); ) {
+        const uint16_t blk = static_cast<uint16_t>(std::min<size_t>(65535, raw.size() - off));
+        const bool last = (off + blk == raw.size());
+        z.push_back(last ? 0x01 : 0x00);
+        z.push_back(static_cast<uint8_t>(blk & 0xFF)); z.push_back(static_cast<uint8_t>(blk >> 8));
+        const uint16_t nblk = static_cast<uint16_t>(~blk);
+        z.push_back(static_cast<uint8_t>(nblk & 0xFF)); z.push_back(static_cast<uint8_t>(nblk >> 8));
+        const uint8_t* p = raw.data() + off;
+        z.insert(z.end(), p, p + blk);
+        for (uint16_t i = 0; i < blk; ++i) { s1 += p[i]; if (s1 >= 65521u) s1 -= 65521u; s2 += s1; if (s2 >= 65521u) s2 -= 65521u; }
+        off += blk;
+    }
+    be32(z, (s2 << 16) | s1);
+    std::vector<uint8_t> png;
+    static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    png.insert(png.end(), sig, sig + 8);
+    uint8_t ihdr[13] = {
+        static_cast<uint8_t>(ow >> 24), static_cast<uint8_t>(ow >> 16), static_cast<uint8_t>(ow >> 8), static_cast<uint8_t>(ow),
+        static_cast<uint8_t>(oh >> 24), static_cast<uint8_t>(oh >> 16), static_cast<uint8_t>(oh >> 8), static_cast<uint8_t>(oh),
+        8, 2, 0, 0, 0
+    };
+    chunk(png, "IHDR", ihdr, 13);
+    chunk(png, "IDAT", z.data(), static_cast<uint32_t>(z.size()));
+    chunk(png, "IEND", nullptr, 0);
+    const std::string tmp = path + ".tmp";
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) { NXLOG_E(kTag, "could not open %s for write", tmp.c_str()); return false; }
+    const bool ok = (std::fwrite(png.data(), 1, png.size(), f) == png.size());
+    std::fclose(f);
+    if (ok) std::rename(tmp.c_str(), path.c_str());
+    return ok;
+#else
     SDL_Surface* s = SDL_CreateSurfaceFrom(static_cast<int>(w), static_cast<int>(h), SDL_PIXELFORMAT_RGBA32, const_cast<uint8_t*>(rgba),
                                            static_cast<int>(w * 4));
     if (!s) return false;
@@ -275,6 +366,7 @@ bool save_png_rgba(const std::string& path, const uint8_t* rgba, uint32_t w, uin
     SDL_DestroySurface(s);
     if (!ok) NXLOG_E(kTag, "could not write %s: %s", path.c_str(), SDL_GetError());
     return ok;
+#endif
 }
 
 // [gfx] screenshot_thumb (default false; tools/perf/ab_run.ps1 sets it): next to a screenshot, <file>.thumb: the picture box-averaged

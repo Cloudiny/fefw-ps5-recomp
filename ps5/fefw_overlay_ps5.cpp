@@ -20,6 +20,7 @@
 
 #include "nxrt/config.h"
 #include "nxrt/extras.h"
+#include "nxrt/gfx.h"
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
 #include "nxrt/nvn.h"
@@ -45,6 +46,7 @@ extern int32_t sceSystemServiceLoadExec(const char *path, const char *const argv
 extern int32_t sceKernelUsleep(uint32_t microseconds);
 extern void fefw_ps5_install_sig_handlers(void);
 extern void fefw_ps5_frame_heartbeat(void);
+extern const char *fefw_ps5_writable_root(void);
 }
 #endif
 
@@ -324,6 +326,7 @@ struct Overlay::Impl {
     uint64_t swallow_mask = 0;
     std::chrono::steady_clock::time_point last_menu_toggle{};
     std::chrono::steady_clock::time_point last_hud_toggle{};
+    std::chrono::steady_clock::time_point last_snap_poll{};
     float rstick_x = 0.0f;
     float rstick_y = 0.0f;
 
@@ -887,6 +890,18 @@ void Overlay::draw(const FrameInfo &f) {
     if (!impl_ || !impl_->backend_ready) return;
     Impl &s = *impl_;
     const auto now = std::chrono::steady_clock::now();
+#ifdef __PROSPERO__
+    if (s.ctx.renderer && (now - s.last_snap_poll) >= std::chrono::milliseconds(250)) {
+        s.last_snap_poll = now;
+        std::string snap_flag = std::string(fefw_ps5_writable_root()) + "/snap.flag";
+        if (::access(snap_flag.c_str(), F_OK) == 0) {
+            ::unlink(snap_flag.c_str());
+            std::string snap_out = std::string(fefw_ps5_writable_root()) + "/logs/snap.png";
+            s.ctx.renderer->request_screenshot(snap_out);
+            NXLOG_I(kTag, "snap.flag -> requested %s", snap_out.c_str());
+        }
+    }
+#endif
     float toast_alpha = 0.0f;
     if (!s.toast_done) {
         if (!s.toast_started) {

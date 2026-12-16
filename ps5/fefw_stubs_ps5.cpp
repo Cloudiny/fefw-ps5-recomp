@@ -237,6 +237,10 @@ static const char *fefw_ps5_resolve_data_root(void) {
     return buf;
 }
 
+extern "C" const char *fefw_ps5_writable_root(void) {
+    return fefw_ps5_resolve_data_root();
+}
+
 static void fefw_ps5_sync_app0_ini(const char *root, const char *ini_path) {
     /* Rewrite [fs] and [nvn] shader_cache paths to read-only /app0 while keeping writable saves in <root>/saves. */
     std::string src_text;
