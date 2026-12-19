@@ -56,6 +56,44 @@ SKIP_RUNTIME_SRC = {
 }
 
 
+def _read_mem_available_mib(meminfo_path: Path = Path("/proc/meminfo")) -> int | None:
+    try:
+        text = meminfo_path.read_text(encoding="ascii", errors="ignore")
+    except OSError:
+        return None
+    vals: dict[str, int] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].endswith(":"):
+            try:
+                vals[parts[0][:-1]] = int(parts[1])
+            except ValueError:
+                pass
+    if "MemAvailable" in vals:
+        return vals["MemAvailable"] // 1024
+    if "MemFree" in vals:
+        kib = vals["MemFree"] + vals.get("Buffers", 0) + vals.get("Cached", 0)
+        return kib // 1024
+    return None
+
+
+def default_jobs(
+    budget_mib: int = 768,
+    reserve_mib: int = 1024,
+    *,
+    meminfo_path: Path = Path("/proc/meminfo"),
+    cpu_count: int | None = None,
+) -> int:
+    """Compute parallel clang worker count from live MemAvailable (Rule 12c)."""
+    cpus = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 4))
+    avail_mib = _read_mem_available_mib(meminfo_path)
+    if avail_mib is None:
+        return max(1, cpus - 2) if cpus > 2 else cpus
+    usable_mib = max(0, avail_mib - reserve_mib)
+    mem_cap = max(1, usable_mib // max(1, budget_mib))
+    return max(1, min(cpus, mem_cap))
+
+
 def _resolve_sdk(cli_sdk: Path | None) -> Path:
     if cli_sdk is not None and (cli_sdk.expanduser() / "kit" / "kit.json").is_file():
         return cli_sdk.expanduser().resolve()
@@ -185,7 +223,12 @@ def main() -> int:
     ap.add_argument("--sdk-dir", type=Path, default=None, help="PS5 Homebrew SDK root (ps5-kit)")
     ap.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "out" / "PPSA99206", help="Output PS5 title directory")
     ap.add_argument("--storage", default="/mnt/ext1", help="Target PS5 storage root (default: /mnt/ext1)")
-    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=0,
+        help="Parallel clang jobs (0 = auto from live MemAvailable per Rule 12c)",
+    )
     ap.add_argument("--compile-only", action="store_true", help="Compile runtime TUs and report status without linking")
     args = ap.parse_args()
 
@@ -413,11 +456,17 @@ def main() -> int:
             old_o.unlink(missing_ok=True)
         flags_stamp.write_text(flags_sig + "\n", encoding="ascii")
 
+    jobs = args.jobs if args.jobs and args.jobs > 0 else default_jobs()
+    # Schedule largest runtime TUs first (LPT) while keeping deterministic link order in `tus`.
+    lpt_tus = sorted(
+        tus,
+        key=lambda item: (-(item[0].stat().st_size if item[0].is_file() else 0), item[0].name),
+    )
     t0 = time.monotonic()
     built = cached = 0
     failures: list[tuple[Path, str]] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        futs = [ex.submit(compile_tu, clang, common_flags, s, o, e) for s, o, e in tus]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+        futs = [ex.submit(compile_tu, clang, common_flags, s, o, e) for s, o, e in lpt_tus]
         for fut in concurrent.futures.as_completed(futs):
             src, ok, msg = fut.result()
             if not ok:

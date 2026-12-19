@@ -443,3 +443,59 @@ def test_ftp_detect_ignores_zero_byte_size_reply() -> None:
     assert info.storage_root == "/data"
     assert info.has_eboot is True
     assert info.has_ffpkg is False
+
+
+def test_rule_12c_memavailable_jobs_and_lpt_ordering(tmp_path: Path) -> None:
+    """Rule 12c: post-codegen MemAvailable job budgeting and LPT (largest-first) scheduling."""
+    import importlib.util
+
+    repo = Path(__file__).resolve().parents[1]
+
+    def _load(name: str, rel: str):
+        spec = importlib.util.spec_from_file_location(name, repo / rel)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    lifted = _load("build_fefw_lifted_ps5", "scripts/build_fefw_lifted_ps5.py")
+    runtime = _load("build_fefw_ps5", "scripts/build_fefw_ps5.py")
+
+    # 9.7 GiB MemAvailable (~9932 MiB) on 6 vCPU -> (9932 - 1024) // 768 = 11 -> capped at 6 vCPU
+    mem_9g = tmp_path / "mem_9g"
+    mem_9g.write_text("MemTotal:       10170000 kB\nMemAvailable:   10170000 kB\n", encoding="ascii")
+    assert lifted.default_jobs(meminfo_path=mem_9g, cpu_count=6) == 6
+    assert runtime.default_jobs(meminfo_path=mem_9g, cpu_count=6) == 6
+
+    # 4.0 GiB MemAvailable (4096 MiB) on 16 vCPU -> (4096 - 1024) // 768 = 4
+    mem_4g = tmp_path / "mem_4g"
+    mem_4g.write_text("MemTotal:        8388608 kB\nMemAvailable:    4194304 kB\n", encoding="ascii")
+    assert lifted.default_jobs(meminfo_path=mem_4g, cpu_count=16) == 4
+    assert runtime.default_jobs(meminfo_path=mem_4g, cpu_count=16) == 4
+
+    # Low RAM (1.2 GiB) -> safely clamps to 1 worker
+    mem_low = tmp_path / "mem_low"
+    mem_low.write_text("MemAvailable:    1228800 kB\n", encoding="ascii")
+    assert lifted.default_jobs(meminfo_path=mem_low, cpu_count=8) == 1
+
+    # LPT ordering schedules largest .cpp shards first
+    small = tmp_path / "c_001.cpp"
+    big = tmp_path / "c_042.cpp"
+    med = tmp_path / "c_010.cpp"
+    small.write_bytes(b"a" * 100)
+    med.write_bytes(b"b" * 5000)
+    big.write_bytes(b"c" * 90000)
+    ordered = lifted.order_sources_lpt([small, med, big])
+    assert [p.name for p in ordered] == ["c_042.cpp", "c_010.cpp", "c_001.cpp"]
+
+    # Rule 12b: scratch lives in sibling .work-<TITLE_ID> outside title_dir
+    cli_src = (repo / "builder" / "cli.py").read_text(encoding="utf-8")
+    assert 'work_root = title_dir.parent / f".work-{TITLE_ID}"' in cli_src
+
+    # PS5RecompHub headless contract & llvm-ar -> ar fallback
+    import json
+    cfg = json.loads((repo / "port_config.json").read_text(encoding="utf-8"))
+    assert cfg["has_gui"] is False
+    assert cfg["headless"] is True
+    lifted_src = (repo / "scripts" / "build_fefw_lifted_ps5.py").read_text(encoding="utf-8")
+    assert 'shutil.which("llvm-ar") or shutil.which("ar")' in lifted_src

@@ -3,7 +3,7 @@
 Native PlayStation 5 (Fat / Slim / Pro) static recompilation port and desktop builder for ***Fire Emblem: Fortune's Weave*** (Nintendo Switch 2, update `v131072`, PS5 Title ID **`PPSA99206`**), powered by the open-source PS5 Homebrew SDK (`ps5-kit`), Mesa RADV Vulkan 1.4 (`NAVI21`), and the upstream C++20 `nxrecomp` / `nxrt` static recompiler ([ObeliskChamber](https://github.com/xinthefreefallxai/ObeliskChamber) / [fefw-recomp](https://github.com/metrist38/fefw-recomp)).
 
 > **Real PS5 Hardware Gameplay (15 min):** [Watch on YouTube](https://youtu.be/cJYg5x87V6c)
-> **Official Hub & Catalog:** [cloudiny.github.io](https://cloudiny.github.io) · **GitHub:** [github.com/Cloudiny](https://github.com/Cloudiny)
+> **Official Hub & Catalog:** [cloudiny.github.io](https://cloudiny.github.io) · **GitHub:** [github.com/Cloudiny](https://github.com/Cloudiny) · **Support (optional):** [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-optional-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/Cloudiny)
 
 > [!IMPORTANT]
 > **Zero copyrighted content included.** This repository and its Builder releases contain **no** game files (`exefs/`, `romfs/`, `.nup`), encryption keys, compiled shader caches, or `eboot.bin` binaries. You must supply your own legally dumped, decrypted copy of the game to build locally.
@@ -94,13 +94,13 @@ Expected layout in `~/ps5-kit`:
   *(If your distro's apt feed does not ship `dotnet-runtime-10.0` yet, install it cleanly via Microsoft's official script: `curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0 --runtime dotnet --install-dir /usr/local/share/dotnet && sudo ln -sf /usr/local/share/dotnet/dotnet /usr/local/bin/dotnet`.)*
 - **Fedora:** `sudo dnf install python3 python3-pyqt6 python3-pillow python3-zstandard dotnet-runtime-10.0 zstd`
 
-### 3. Run the Desktop Builder (`PS5FefwBuilder`)
+### 3. Run via PS5RecompHub (Recommended) or Headless CLI Engine (`PS5FefwBuilder`)
 
-1. Download **`PS5FefwBuilder-v0.1.11-linux-x64.AppImage`** from [Releases](https://github.com/Cloudiny/fefw-ps5-recomp/releases) (or launch directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** on Windows 10/11 & Linux).
-2. Make it executable and launch:
+1. **Recommended (Windows 10/11 & Linux):** Launch **Fire Emblem: Fortune's Weave** directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** — it automatically downloads the latest headless **`PS5FefwBuilder-v0.1.12-linux-x64.AppImage`** engine and manages the desktop UI, WSL2/Linux toolchain, artwork, mods, saves, and FTP deploy.
+2. **CLI / Direct Linux Engine:**
    ```bash
-   chmod +x PS5FefwBuilder-v0.1.11-linux-x64.AppImage
-   ./PS5FefwBuilder-v0.1.11-linux-x64.AppImage
+   chmod +x PS5FefwBuilder-v0.1.12-linux-x64.AppImage
+   ./PS5FefwBuilder-v0.1.12-linux-x64.AppImage --check
    ```
 3. **Recommended (FTP Deploy):** Connect to your PS5 (`ftpsrv` on port `2121`), select your decrypted Switch 2 dump folder (`exefs/` + `romfs/`), optionally choose a Cover image in **Section 2 (PS5 Layout & Art)**, keep **`.ffpkg` unchecked** for fast future updates, and click **Build + Deploy to PS5**.
 4. **Manual USB / ShadowMount Copy (`v0.1.6+`):** The output folder `out/PPSA99206-vulkan/` contains zero build intermediates or symlinks (build intermediates live in the sibling `.work-PPSA99206/` folder). You can copy `PPSA99206-vulkan/` cleanly to USB and mount it with ShadowMount — `eboot.bin` automatically detects `/app0/game/fefw.nup` and stores writable `saves/`, `logs/`, and `ObeliskChamber.ini` under `/data/fefw-ps5/`.
@@ -149,7 +149,7 @@ The PS5 runtime natively overlays loose RomFS mod files on top of the monolithic
 git clone https://github.com/Cloudiny/fefw-ps5-recomp.git
 cd fefw-ps5-recomp
 python3 scripts/make_appimage.py
-./out/PS5FefwBuilder-v0.1.10-linux-x64.AppImage
+./out/PS5FefwBuilder-v0.1.12-linux-x64.AppImage --check
 ```
 
 ---
@@ -181,3 +181,7 @@ python3 scripts/make_appimage.py
 - PS5 platform layer, Fire Emblem Control Deck & HUD, DualSense `swkbd` OSK, Builder GUI, and packaging scripts are licensed under **GPL-3.0-or-later** ([LICENSE](LICENSE)) with **GPLv3 Section 7(b) Author Attribution** ([NOTICE](NOTICE)): the brief PS5 startup boot toast (`PS5 PORT // GITHUB.COM/CLOUDINY`), in-game Control Deck credit (`GITHUB.COM/CLOUDINY`), and Builder repo attribution are designated as *Appropriate Legal Notices* and **must be preserved (do not remove)** in redistributed or modified builds.
 - Upstream PC static recompilation: [ObeliskChamber](https://github.com/xinthefreefallxai/ObeliskChamber) & [fefw-recomp](https://github.com/metrist38/fefw-recomp) (`GPL-3.0`, preserved under `third_party/upstream/`); see [CREDITS.md](CREDITS.md) for full third-party attribution.
 - PS5 Homebrew Toolchain & Vulkan: `ps5-payload-dev/sdk`, `PS5_Vulkan`, `PS5_Mesa`, `SvenGDK/UFS2Tool` (`BSD-2-Clause`).
+
+---
+
+*This port is free and open source. If you'd like to support ongoing PS5 recompilation work (completely optional): [Buy Me a Coffee](https://buymeacoffee.com/Cloudiny).*

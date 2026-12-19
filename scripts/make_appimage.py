@@ -155,10 +155,7 @@ if [ -z "${{{ENV_PREFIX}_PS5_SDK_SRC:-}}" ] && [ -d "$SHARE_ROOT/third_party/ps5
 fi
 
 if [ "$#" -eq 0 ]; then
-    exec python3 -m builder.gui
-elif [ "$1" = "--gui" ]; then
-    shift
-    exec python3 -m builder.gui "$@"
+    exec python3 -m builder.cli --check
 else
     exec python3 -m builder.cli "$@"
 fi
@@ -217,6 +214,9 @@ def stage_appdir(
         src_dir = PROJECT_ROOT / dir_name
         if src_dir.is_dir():
             _copy_clean_tree(src_dir, share_root / dir_name)
+
+    # PS5RecompHub Headless Engine contract (has_gui: false): strip legacy PyQt6 GUI from AppImage.
+    (share_root / "builder" / "gui.py").unlink(missing_ok=True)
 
     ufs2_src = PROJECT_ROOT / "tools" / "ufs2tool"
     if ufs2_src.is_dir():

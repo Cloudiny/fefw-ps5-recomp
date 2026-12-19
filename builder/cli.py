@@ -645,7 +645,30 @@ def _run_fefw_switch2_pipeline(
     if needs_dotnet10:
         _require_dotnet10_runtime()
 
-    worker_jobs = str(jobs or max(1, (os.cpu_count() or 4) - 2))
+    # Compute live MemAvailable-aware worker count (Rule 12c); compile phases re-evaluate post-codegen unless --jobs is explicit.
+    def _mem_jobs(budget_mib: int = 768, reserve_mib: int = 1024) -> int:
+        cpus = max(1, os.cpu_count() or 4)
+        try:
+            vals: dict[str, int] = {}
+            for line in Path("/proc/meminfo").read_text(encoding="ascii", errors="ignore").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].endswith(":"):
+                    try:
+                        vals[parts[0][:-1]] = int(parts[1])
+                    except ValueError:
+                        pass
+            avail_mib = (
+                vals["MemAvailable"] // 1024
+                if "MemAvailable" in vals
+                else ((vals["MemFree"] + vals.get("Buffers", 0) + vals.get("Cached", 0)) // 1024 if "MemFree" in vals else None)
+            )
+            if avail_mib is not None:
+                return max(1, min(cpus, max(1, max(0, avail_mib - reserve_mib) // budget_mib)))
+        except OSError:
+            pass
+        return max(1, cpus - 2) if cpus > 2 else cpus
+
+    worker_jobs = str(jobs if jobs and jobs > 0 else _mem_jobs())
     exefs_src, romfs_src = _locate_switch2_exefs_romfs(game_dir, require_romfs=not eboot_only)
     upstream = PROJECT_ROOT / "third_party" / "upstream"
 
@@ -725,19 +748,20 @@ def _run_fefw_switch2_pipeline(
     # 3. Cross-compile lifted C++20 shards -> 6 PS5 static archives
     lifted_ps5_dir = sub_cwd / "ps5_libs"
     _log(f"[lifted] Cross-compiling 6 PS5 lifted archives -> {lifted_ps5_dir}...")
+    lifted_cmd = [
+        sys.executable,
+        str(PROJECT_ROOT / "scripts" / "build_fefw_lifted_ps5.py"),
+        "--lift-dir",
+        str(lift_dir),
+        "--out-dir",
+        str(lifted_ps5_dir),
+        "--sdk-dir",
+        str(sdk_dir),
+    ]
+    if jobs and jobs > 0:
+        lifted_cmd.extend(["--jobs", str(jobs)])
     _run_logged(
-        [
-            sys.executable,
-            str(PROJECT_ROOT / "scripts" / "build_fefw_lifted_ps5.py"),
-            "--lift-dir",
-            str(lift_dir),
-            "--out-dir",
-            str(lifted_ps5_dir),
-            "--sdk-dir",
-            str(sdk_dir),
-            "--jobs",
-            worker_jobs,
-        ],
+        lifted_cmd,
         cwd=sub_cwd,
         env=env,
         log_cb=log_cb,
@@ -745,21 +769,22 @@ def _run_fefw_switch2_pipeline(
 
     # 4. Compile runtime + native PS5 backends & link signed FSELF eboot.bin + libc.prx + param.json
     _log(f"[link] Building signed PS5 FSELF -> {title_dir / 'eboot.bin'}...")
+    link_cmd = [
+        sys.executable,
+        str(PROJECT_ROOT / "scripts" / "build_fefw_ps5.py"),
+        "--work-dir",
+        str(sub_cwd),
+        "--sdk-dir",
+        str(sdk_dir),
+        "--out-dir",
+        str(title_dir),
+        "--storage",
+        norm_storage,
+    ]
+    if jobs and jobs > 0:
+        link_cmd.extend(["--jobs", str(jobs)])
     _run_logged(
-        [
-            sys.executable,
-            str(PROJECT_ROOT / "scripts" / "build_fefw_ps5.py"),
-            "--work-dir",
-            str(sub_cwd),
-            "--sdk-dir",
-            str(sdk_dir),
-            "--out-dir",
-            str(title_dir),
-            "--storage",
-            norm_storage,
-            "--jobs",
-            worker_jobs,
-        ],
+        link_cmd,
         cwd=sub_cwd,
         env=env,
         log_cb=log_cb,

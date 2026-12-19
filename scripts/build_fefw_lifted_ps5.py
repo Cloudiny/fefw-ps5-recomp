@@ -69,6 +69,53 @@ def compile_one(
     return (src, True, "built")
 
 
+def _read_mem_available_mib(meminfo_path: Path = Path("/proc/meminfo")) -> int | None:
+    """Return live Linux MemAvailable in MiB (or MemFree+Buffers+Cached fallback)."""
+    try:
+        text = meminfo_path.read_text(encoding="ascii", errors="ignore")
+    except OSError:
+        return None
+    vals: dict[str, int] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].endswith(":"):
+            try:
+                vals[parts[0][:-1]] = int(parts[1])
+            except ValueError:
+                pass
+    if "MemAvailable" in vals:
+        return vals["MemAvailable"] // 1024
+    if "MemFree" in vals:
+        kib = vals["MemFree"] + vals.get("Buffers", 0) + vals.get("Cached", 0)
+        return kib // 1024
+    return None
+
+
+def default_jobs(
+    budget_mib: int = 768,
+    reserve_mib: int = 1024,
+    *,
+    meminfo_path: Path = Path("/proc/meminfo"),
+    cpu_count: int | None = None,
+) -> int:
+    """Compute parallel clang worker count from live post-codegen MemAvailable (Rule 12c)."""
+    cpus = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 4))
+    avail_mib = _read_mem_available_mib(meminfo_path)
+    if avail_mib is None:
+        return max(1, cpus - 2) if cpus > 2 else cpus
+    usable_mib = max(0, avail_mib - reserve_mib)
+    mem_cap = max(1, usable_mib // max(1, budget_mib))
+    return max(1, min(cpus, mem_cap))
+
+
+def order_sources_lpt(srcs: list[Path]) -> list[Path]:
+    """Longest-Processing-Time-first ordering: schedule largest .cpp shards first (Rule 12c)."""
+    return sorted(
+        srcs,
+        key=lambda p: (-(p.stat().st_size if p.is_file() else 0), p.name),
+    )
+
+
 def _resolve_sdk(cli_sdk: Path | None) -> Path:
     if cli_sdk is not None and (cli_sdk.expanduser() / "kit" / "kit.json").is_file():
         return cli_sdk.expanduser().resolve()
@@ -89,8 +136,14 @@ def main() -> int:
     ap.add_argument("--lift-dir", type=Path, required=True, help="Directory with rtld/, sdk/, main/, ...")
     ap.add_argument("--out-dir", type=Path, required=True, help="Directory for .o and libfefw_<mod>.a")
     ap.add_argument("--sdk-dir", type=Path, default=None, help="PS5 Homebrew SDK root (ps5-kit)")
-    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=0,
+        help="Parallel clang jobs (0 = auto from live MemAvailable per Rule 12c)",
+    )
     args = ap.parse_args()
+    jobs = args.jobs if args.jobs and args.jobs > 0 else default_jobs()
 
     sdk_root = _resolve_sdk(args.sdk_dir)
     clang = sdk_root / "tools" / "bin" / "clang"
@@ -108,12 +161,14 @@ def main() -> int:
             return 1
         obj_dir = args.out_dir / "obj" / mod
         objs = [obj_dir / (s.stem + ".o") for s in srcs]
+        # Schedule largest shards first (LPT) while keeping deterministic archive member order in `objs`.
+        lpt_pairs = [(s, obj_dir / (s.stem + ".o")) for s in order_sources_lpt(srcs)]
         mt0 = time.monotonic()
         built = cached = failed = 0
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
             futs = [
                 ex.submit(compile_one, clang, sysroot, s, o, mod_dir, recomp_inc)
-                for s, o in zip(srcs, objs)
+                for s, o in lpt_pairs
             ]
             for fut in concurrent.futures.as_completed(futs):
                 src, ok, state = fut.result()
