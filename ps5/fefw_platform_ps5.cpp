@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Replaces Windows SDL3 src/gfx/platform.cpp without modifying third_party/upstream/.
- * Implements Golden Rules §2.4, §2.5, §6, §13.9, §17.5:
+ * PS5 hardware integration:
  *   - VK_KHR_display surface creation (preferring 119.88 Hz / 60 Hz modes, mHz rounding)
  *   - Direct libScePad DualSense input, SixAxis gyro retry (500 ms), vibration stop retry (100 ms)
  *   - sceKernelReadTsc() monotonic nanosecond clock
  */
 #include "nxrt/platform.h"
+#include "nxrt/config.h"
 #include "nxrt/input.h"
 #include "nxrt/log.h"
 
@@ -33,6 +34,7 @@ extern int32_t scePadClose(int32_t handle);
 extern int32_t scePadReadState(int32_t handle, void *data);
 extern int32_t scePadSetMotionSensorState(int32_t handle, int enable);
 extern int32_t scePadSetVibration(int32_t handle, const void *param);
+extern void wsi_videoout_set_flip_rate(int rate) __attribute__((weak));
 }
 #endif
 
@@ -54,7 +56,7 @@ int32_t g_pad_handle = -1;
 bool g_motion_enabled = false;
 uint64_t g_last_motion_retry_ns = 0;
 
-/* PS5 ScePadData binary layout (Golden Rule §13.9 & §17.5) */
+/* PS5 ScePadData binary layout */
 struct Ps5PadData {
     uint32_t buttons;
     uint8_t lx, ly, rx, ry;
@@ -423,7 +425,7 @@ bool create_vulkan_surface(void *vk_instance, uint64_t *surface_out) {
     if (mcount > 32) mcount = 32;
     pfn_get_modes(gpu, dprop.display, &mcount, modes);
 
-    /* Pick highest resolution / refresh (preferring 119.88 Hz or 60 Hz, Golden Rule §2.4). */
+    /* Pick highest resolution / refresh (preferring 119.88 Hz or 60 Hz). */
     uint32_t best = 0;
     for (uint32_t i = 1; i < mcount; ++i) {
         const auto &a = modes[best].parameters;
@@ -436,6 +438,11 @@ bool create_vulkan_surface(void *vk_instance, uint64_t *surface_out) {
     g_width = static_cast<int>(modes[best].parameters.visibleRegion.width);
     g_height = static_cast<int>(modes[best].parameters.visibleRegion.height);
     g_refresh_hz = static_cast<float>(modes[best].parameters.refreshRate) / 1000.0f;
+    const bool want_120 = config_get_bool("fefw", "fps120", false) || config_get_bool("fefw", "fps240", false);
+    if (wsi_videoout_set_flip_rate != nullptr && !want_120 && modes[best].parameters.refreshRate >= 100000u) {
+        wsi_videoout_set_flip_rate(1);
+        g_refresh_hz *= 0.5f;
+    }
 
     VkDisplaySurfaceCreateInfoKHR ci{};
     ci.sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR;

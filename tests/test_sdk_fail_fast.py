@@ -445,8 +445,8 @@ def test_ftp_detect_ignores_zero_byte_size_reply() -> None:
     assert info.has_ffpkg is False
 
 
-def test_rule_12c_memavailable_jobs_and_lpt_ordering(tmp_path: Path) -> None:
-    """Rule 12c: post-codegen MemAvailable job budgeting and LPT (largest-first) scheduling."""
+def test_memavailable_jobs_and_lpt_ordering(tmp_path: Path) -> None:
+    """Post-codegen MemAvailable job budgeting and LPT (largest-first) scheduling."""
     import importlib.util
 
     repo = Path(__file__).resolve().parents[1]
@@ -488,7 +488,7 @@ def test_rule_12c_memavailable_jobs_and_lpt_ordering(tmp_path: Path) -> None:
     ordered = lifted.order_sources_lpt([small, med, big])
     assert [p.name for p in ordered] == ["c_042.cpp", "c_010.cpp", "c_001.cpp"]
 
-    # Rule 12b: scratch lives in sibling .work-<TITLE_ID> outside title_dir
+    # Scratch intermediates live in sibling .work-<TITLE_ID> outside title_dir
     cli_src = (repo / "builder" / "cli.py").read_text(encoding="utf-8")
     assert 'work_root = title_dir.parent / f".work-{TITLE_ID}"' in cli_src
 
@@ -497,5 +497,10 @@ def test_rule_12c_memavailable_jobs_and_lpt_ordering(tmp_path: Path) -> None:
     cfg = json.loads((repo / "port_config.json").read_text(encoding="utf-8"))
     assert cfg["has_gui"] is False
     assert cfg["headless"] is True
+    assert cfg["default_res"] == "2560x1440"
+    assert cfg["default_fps_cap"] == 60
+    assert cfg["default_framegen"] == "off"
+    assert cfg["default_fps_hud"] is True
+    assert cfg["default_hud_pos"] == "top_right"
     lifted_src = (repo / "scripts" / "build_fefw_lifted_ps5.py").read_text(encoding="utf-8")
     assert 'shutil.which("llvm-ar") or shutil.which("ar")' in lifted_src

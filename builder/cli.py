@@ -1,4 +1,4 @@
-# ps5-switch-recomp-template — Bilingual ES/EN CLI for PS5PortBuilder.
+# fefw-ps5-recomp — Bilingual ES/EN CLI for PS5FefwBuilder.
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Parameterized ES/EN command-line interface (check, layout, build, artwork, and safe FTP deploy)."""
 
@@ -590,10 +590,12 @@ def _write_fefw_runtime_ini(
         "[gfx]\n"
         "astc_gpu = on\n"
         "gpu_checkpoints = false\n"
+        "residency_os_pressure = false\n"
         "\n"
         "[nvn]\n"
         f"shader_cache = {data_root}/shader_cache/spirv\n"
         "push_uniforms = true\n"
+        "present_ahead = 2\n"
         "\n"
         "[upscale]\n"
         f"mode = {upscale_mode}\n"
@@ -601,6 +603,9 @@ def _write_fefw_runtime_ini(
         "\n"
         "[ps5]\n"
         f"fps_hud_pos = {hud_pos_idx}\n"
+        "\n"
+        "[play]\n"
+        f"controls = {data_root}/controls.ini\n"
         "\n"
         "[log]\n"
         "async = true\n"
@@ -645,7 +650,7 @@ def _run_fefw_switch2_pipeline(
     if needs_dotnet10:
         _require_dotnet10_runtime()
 
-    # Compute live MemAvailable-aware worker count (Rule 12c); compile phases re-evaluate post-codegen unless --jobs is explicit.
+    # Compute live MemAvailable-aware worker count; compile phases re-evaluate post-codegen unless --jobs is explicit.
     def _mem_jobs(budget_mib: int = 768, reserve_mib: int = 1024) -> int:
         cpus = max(1, os.cpu_count() or 4)
         try:
@@ -672,7 +677,7 @@ def _run_fefw_switch2_pipeline(
     exefs_src, romfs_src = _locate_switch2_exefs_romfs(game_dir, require_romfs=not eboot_only)
     upstream = PROJECT_ROOT / "third_party" / "upstream"
 
-    # Build clean PYTHONPATH for bundled upstream tools + AppImage _pydeps (pop PYTHONSAFEPATH per Rule §1.3)
+    # Build clean PYTHONPATH for bundled upstream tools + AppImage _pydeps (pop PYTHONSAFEPATH for embedded modules)
     py_env = env.copy()
     py_env.pop("PYTHONSAFEPATH", None)
     py_parts = [

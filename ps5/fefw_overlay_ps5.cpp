@@ -20,6 +20,7 @@
 
 #include "nxrt/config.h"
 #include "nxrt/extras.h"
+#include "gfx/play/play_ui.h"
 #include "nxrt/gfx.h"
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
@@ -495,6 +496,23 @@ struct Overlay::Impl {
             if (ImGui::Combo("Language (Restart)", &lang_idx, kLangLabels, 14)) {
                 (void)config_write("system", "language", kLangKeys[std::clamp(lang_idx, 0, 13)]);
                 status_msg = "Language saved to ObeliskChamber.ini (applies on restart).";
+            }
+
+            {
+                auto *ph = nxrt::play::ui_host();
+                nxrt::play::Settings ps = ph->settings();
+                int pad_layout = ps.pad.label_abxy ? 0 : 1;
+                static constexpr const char *kPadLayouts[2] = {
+                    "PlayStation (Cross=A, Circle=B)",
+                    "Switch Original (Circle=A, Cross=B)",
+                };
+                if (ImGui::Combo("Button Layout", &pad_layout, kPadLayouts, 2)) {
+                    ps.pad.label_abxy = (pad_layout == 0);
+                    ph->apply(ps);
+                    status_msg = ps.pad.label_abxy
+                        ? "Button layout: PlayStation (Cross=A) saved to controls.ini."
+                        : "Button layout: Switch Original (Circle=A) saved to controls.ini.";
+                }
             }
 
             ImGui::Spacing();

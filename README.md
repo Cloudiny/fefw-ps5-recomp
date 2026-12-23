@@ -96,11 +96,11 @@ Expected layout in `~/ps5-kit`:
 
 ### 3. Run via PS5RecompHub (Recommended) or Headless CLI Engine (`PS5FefwBuilder`)
 
-1. **Recommended (Windows 10/11 & Linux):** Launch **Fire Emblem: Fortune's Weave** directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** — it automatically downloads the latest headless **`PS5FefwBuilder-v0.1.12-linux-x64.AppImage`** engine and manages the desktop UI, WSL2/Linux toolchain, artwork, mods, saves, and FTP deploy.
+1. **Recommended (Windows 10/11 & Linux):** Launch **Fire Emblem: Fortune's Weave** directly from **[PS5RecompHub](https://github.com/Cloudiny/ps5-recomp-windows/releases/latest)** — it automatically downloads the latest headless **`PS5FefwBuilder-v0.1.13-linux-x64.AppImage`** engine and manages the desktop UI, WSL2/Linux toolchain, artwork, mods, saves, and FTP deploy.
 2. **CLI / Direct Linux Engine:**
    ```bash
-   chmod +x PS5FefwBuilder-v0.1.12-linux-x64.AppImage
-   ./PS5FefwBuilder-v0.1.12-linux-x64.AppImage --check
+   chmod +x PS5FefwBuilder-v0.1.13-linux-x64.AppImage
+   ./PS5FefwBuilder-v0.1.13-linux-x64.AppImage --check
    ```
 3. **Recommended (FTP Deploy):** Connect to your PS5 (`ftpsrv` on port `2121`), select your decrypted Switch 2 dump folder (`exefs/` + `romfs/`), optionally choose a Cover image in **Section 2 (PS5 Layout & Art)**, keep **`.ffpkg` unchecked** for fast future updates, and click **Build + Deploy to PS5**.
 4. **Manual USB / ShadowMount Copy (`v0.1.6+`):** The output folder `out/PPSA99206-vulkan/` contains zero build intermediates or symlinks (build intermediates live in the sibling `.work-PPSA99206/` folder). You can copy `PPSA99206-vulkan/` cleanly to USB and mount it with ShadowMount — `eboot.bin` automatically detects `/app0/game/fefw.nup` and stores writable `saves/`, `logs/`, and `ObeliskChamber.ini` under `/data/fefw-ps5/`.
@@ -149,7 +149,7 @@ The PS5 runtime natively overlays loose RomFS mod files on top of the monolithic
 git clone https://github.com/Cloudiny/fefw-ps5-recomp.git
 cd fefw-ps5-recomp
 python3 scripts/make_appimage.py
-./out/PS5FefwBuilder-v0.1.12-linux-x64.AppImage --check
+./out/PS5FefwBuilder-v0.1.13-linux-x64.AppImage --check
 ```
 
 ---

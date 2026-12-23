@@ -1,5 +1,5 @@
 {
-  "version": "0.1.12",
+  "version": "0.1.13",
   "slug": "fefw",
   "title": "Fire Emblem: Fortune's Weave",
   "display_title": "Fire Emblem: Fortune's Weave",
@@ -16,6 +16,8 @@
   "gamebanana_game_id": 0,
   "default_res": "2560x1440",
   "default_fps_cap": 60,
+  "default_framegen": "off",
+  "default_fps_hud": true,
   "default_hud_pos": "top_right",
   "data_slug": "fefw-ps5",
   "ini_name": "fefw.ini",

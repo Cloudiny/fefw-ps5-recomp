@@ -27,7 +27,7 @@ ZSTD_DIR = THIRD_PARTY / "zstd" / "lib"
 VOLK_SRC_DIR = THIRD_PARTY / "volk"
 VK_HEADERS_INC = THIRD_PARTY / "vulkan-headers" / "include"
 
-# TUs replaced by native ps5/ backends or excluded as PC/Windows/NVIDIA/Intel-only (Golden Rule §18.1 & §19.1)
+# TUs replaced by native ps5/ backends or excluded as PC/Windows/NVIDIA/Intel-only
 SKIP_RUNTIME_SRC = {
     "mem/memory.cpp",
     "gfx/overlay.cpp",
@@ -54,6 +54,21 @@ SKIP_RUNTIME_SRC = {
     "kernel/starvation_guard.cpp",
     "mem/unmapped.cpp",
 }
+
+
+# Low-level PS5 linker wrap flags (clock_gettime, RADV slab cap, Piecewise DM, CCX pinning)
+PS5_LOWLEVEL_WRAP_FLAGS: tuple[str, ...] = (
+    "--wrap=clock_gettime",
+    "--wrap=linear_context_with_opts",
+    "--wrap=ps5_heap_malloc",
+    "--wrap=ps5_heap_calloc",
+    "--wrap=ps5_heap_memalign",
+    "--wrap=ps5_heap_realloc",
+    "--wrap=ps5_heap_free",
+    "--wrap=ps5_heap_usable_size",
+    "--wrap=ps5_heap_owns",
+    "--wrap=_ZN4nxrt19log_set_thread_nameEPKc",
+)
 
 
 def _read_mem_available_mib(meminfo_path: Path = Path("/proc/meminfo")) -> int | None:
@@ -84,7 +99,7 @@ def default_jobs(
     meminfo_path: Path = Path("/proc/meminfo"),
     cpu_count: int | None = None,
 ) -> int:
-    """Compute parallel clang worker count from live MemAvailable (Rule 12c)."""
+    """Compute parallel clang worker count from live MemAvailable."""
     cpus = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 4))
     avail_mib = _read_mem_available_mib(meminfo_path)
     if avail_mib is None:
@@ -115,7 +130,7 @@ def stage_headers(work_dir: Path, storage_root: str = "/mnt/ext1") -> tuple[Path
     stage_inc.mkdir(parents=True, exist_ok=True)
     gen_dir.mkdir(parents=True, exist_ok=True)
 
-    # Golden Rule §17.3: prefer bundled third_party/vulkan-headers/include, fallback to /usr/include/{vulkan,vk_video}
+    # Prefer bundled third_party/vulkan-headers/include, fallback to /usr/include/{vulkan,vk_video}
     # Always copy real files (never Linux symlinks) so Windows/WSL2 DrvFS & USB copies never hit 0x80070780 (Issue #11).
     vk_inc_root = VK_HEADERS_INC if (VK_HEADERS_INC / "vulkan").is_dir() else Path("/usr/include")
     for sub in ("vulkan", "vk_video"):
@@ -227,7 +242,7 @@ def main() -> int:
         "--jobs",
         type=int,
         default=0,
-        help="Parallel clang jobs (0 = auto from live MemAvailable per Rule 12c)",
+        help="Parallel clang jobs (0 = auto from live MemAvailable)",
     )
     ap.add_argument("--compile-only", action="store_true", help="Compile runtime TUs and report status without linking")
     args = ap.parse_args()
@@ -274,7 +289,8 @@ def main() -> int:
         "-DIMGUI_IMPL_VULKAN_USE_VOLK",
         "-DZSTD_DISABLE_ASM",
         "-DNXRT_HAVE_DAV1D=1",
-        "-Os",
+        "-O2",
+        "-march=znver2",
         "-mfma",
         "-mcx16",
         "-femulated-tls",
@@ -294,6 +310,48 @@ def main() -> int:
     for p in sorted(rt_src.rglob("*.cpp")):
         rel = str(p.relative_to(rt_src)).replace("\\", "/")
         if rel.startswith("testtools/") or rel in SKIP_RUNTIME_SRC:
+            continue
+        if rel == "gfx/nvn/nvn_gpu.cpp":
+            # Co-pin guest submitter (queue_submit) to 4-core L3 CCX with nvn-render
+            # with nvn-render (atomic TID cache, zero thread_local) and default present_ahead = 2
+            # under __PROSPERO__ when mirror_capture = off (leaving third_party/upstream/ immutable).
+            raw_gpu = p.read_text(encoding="utf-8")
+            old_submit = (
+                "uint64_t queue_submit(std::function<void(Frame&)> record, bool wait, bool gpu_done) {\n"
+                "    if (on_render_thread()) {"
+            )
+            new_submit = (
+                'extern "C" void fefw_ps5_pin_replay_ccx_once(void);\n'
+                "uint64_t queue_submit(std::function<void(Frame&)> record, bool wait, bool gpu_done) {\n"
+                "    if (on_render_thread()) {"
+            )
+            old_submit_after = "    struct Done { std::mutex m; std::condition_variable cv; bool done = false; };"
+            new_submit_after = (
+                "#ifdef __PROSPERO__\n"
+                "    fefw_ps5_pin_replay_ccx_once();\n"
+                "#endif\n"
+                "    struct Done { std::mutex m; std::condition_variable cv; bool done = false; };"
+            )
+            old_ahead = '    static const int ahead = static_cast<int>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "present_ahead", 1), 0, 3));'
+            new_ahead = (
+                "#ifdef __PROSPERO__\n"
+                '    static const int64_t kDefaultAhead = (nxrt::config_get_str("nvn", "mirror_capture", "off") == "off") ? 2 : 1;\n'
+                '    static const int ahead = static_cast<int>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "present_ahead", kDefaultAhead), 0, 3));\n'
+                "#else\n"
+                '    static const int ahead = static_cast<int>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "present_ahead", 1), 0, 3));\n'
+                "#endif"
+            )
+            if old_submit not in raw_gpu or old_submit_after not in raw_gpu or old_ahead not in raw_gpu:
+                raise RuntimeError("Failed to match nvn_gpu.cpp PS5 patch blocks")
+            patched_gpu = (
+                raw_gpu.replace(old_submit, new_submit, 1)
+                .replace(old_submit_after, new_submit_after, 1)
+                .replace(old_ahead, new_ahead, 1)
+            )
+            staged_gpu = gen_dir / "nvn_gpu_ps5.cpp"
+            if not staged_gpu.is_file() or staged_gpu.read_text(encoding="utf-8") != patched_gpu:
+                staged_gpu.write_text(patched_gpu, encoding="utf-8")
+            add(staged_gpu, f"rt/{rel}", ["-I", str(p.parent)])
             continue
         if rel == "services/fs_volume.cpp":
             # PS5 FreeBSD libc++: BOTH std::filesystem::recursive_directory_iterator and
@@ -414,7 +472,7 @@ def main() -> int:
     # 4. Upstream tiling (nvn_a2b_off.cpp is already collected via runtime/src/gfx/nvn/)
     add(UPSTREAM / "tools" / "tiling" / "src" / "tegra_tiling.cpp", "tiling/tegra_tiling")
 
-    # 5. Native PS5 backends
+    # 5. Native PS5 backends + low-level PS5 optimizations
     for name in (
         "fefw_memory_ps5.cpp",
         "fefw_audio_ps5.cpp",
@@ -422,10 +480,15 @@ def main() -> int:
         "fefw_platform_ps5.cpp",
         "fefw_overlay_ps5.cpp",
         "fefw_stubs_ps5.cpp",
+        "fefw_ccx_pin_ps5.cpp",
+        "port_fast_mem_ps5.c",
+        "port_clock_wrap_ps5.c",
+        "port_heap_guard_ps5.c",
     ):
         p = PROJECT_ROOT / "ps5" / name
         if p.is_file():
-            add(p, f"ps5/{name}")
+            extra = ["-mavx2", "-fno-builtin-memcmp", "-fno-builtin-bcmp"] if name == "port_fast_mem_ps5.c" else []
+            add(p, f"ps5/{name}", extra)
 
     # 6. volk, imgui (+ Vulkan backend), zstd
     if (volk_dir / "volk.c").is_file():
@@ -528,6 +591,7 @@ def main() -> int:
             "-L", str(kit / "link" / "native"),
         ]
         + [place(a) for a in lk["flags"]]
+        + list(PS5_LOWLEVEL_WRAP_FLAGS)
         + [
             "--version-script", str(kit / "link" / "native" / "app-symbols.map"),
             "--exclude-libs=ALL",
@@ -632,7 +696,10 @@ def main() -> int:
         param["conceptId"] = "99206"
         param["contentId"] = "UP9000-PPSA99206_00-PS5FEFW000000001"
         param["attribute3"] = 0x140040
-        param.setdefault("kernel", {})["flexibleMemorySize"] = 1073741824
+        kernel_cfg = param.setdefault("kernel", {})
+        kernel_cfg["flexibleMemorySize"] = 1073741824
+        kernel_cfg["cpuPageTableSize"] = 134217728
+        kernel_cfg["gpuPageTableSize"] = 67108864
         param["localizedParameters"] = {
             "defaultLanguage": "en-US",
             "en-US": {"titleName": "Fire Emblem: Fortune's Weave"},
